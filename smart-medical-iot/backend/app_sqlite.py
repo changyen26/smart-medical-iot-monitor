@@ -1,0 +1,760 @@
+"""
+智慧醫療IoT系統 - SQLite 版本 (整合專家系統)
+"""
+from flask import Flask, request, jsonify
+from flask_cors import CORS
+from flask_jwt_extended import JWTManager, jwt_required, create_access_token, get_jwt_identity
+from werkzeug.security import generate_password_hash, check_password_hash
+from datetime import datetime, timedelta, timezone
+import sqlite3
+import os
+
+# 引入專家系統
+from expert_system import MedicalExpertSystem
+
+app = Flask(__name__)
+app.config['SECRET_KEY'] = 'your-secret-key-change-in-production'
+app.config['JWT_SECRET_KEY'] = 'jwt-secret-key'
+app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=1)
+
+# 初始化擴展
+# 允許來自 React 開發伺服器的請求
+CORS(app, resources={
+    r"/api/*": {
+        "origins": ["http://localhost:3000", "http://127.0.0.1:3000"],
+        "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        "allow_headers": ["Content-Type", "Authorization"],
+        "supports_credentials": True
+    }
+})
+jwt = JWTManager(app)
+
+# SQLite 資料庫路徑
+DB_PATH = os.path.join(os.path.dirname(__file__), 'smart_medical.db')
+
+# 初始化專家系統
+expert_system = MedicalExpertSystem()
+
+# 台北時區 (UTC+8)
+TAIPEI_TZ = timezone(timedelta(hours=8))
+
+def get_taipei_time():
+    """取得台北時間"""
+    return datetime.now(TAIPEI_TZ)
+
+def log_with_time(message):
+    """輸出帶有台北時間戳記的 LOG"""
+    timestamp = get_taipei_time().strftime('%Y-%m-%d %H:%M:%S')
+    print(f"[{timestamp}] {message}")
+
+def get_db_connection():
+    """建立 SQLite 連線"""
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def dict_from_row(row):
+    """將 SQLite Row 轉換為字典"""
+    return dict(zip(row.keys(), row)) if row else None
+
+# API 路由
+
+@app.route('/api/health', methods=['GET'])
+def health_check():
+    """健康檢查"""
+    try:
+        conn = get_db_connection()
+        conn.close()
+        return jsonify({'status': 'healthy', 'database': 'connected', 'type': 'sqlite'})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
+@app.route('/api/cleanup-empty-uid', methods=['POST'])
+def cleanup_empty_uid():
+    """清除空 UID 的使用者記錄（管理用）"""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # 刪除空 UID 的記錄
+        cursor.execute("DELETE FROM users WHERE uid = '' OR uid IS NULL")
+        deleted = cursor.rowcount
+        conn.commit()
+        conn.close()
+
+        log_with_time(f"清除了 {deleted} 筆空UID的記錄")
+        return jsonify({'message': f'Deleted {deleted} empty UID records', 'deleted_count': deleted}), 200
+    except Exception as e:
+        log_with_time(f"清除空UID錯誤: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/users/<uid>', methods=['GET', 'PUT'])
+def user_operations(uid):
+    """取得或更新使用者資訊"""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        if request.method == 'GET':
+            cursor.execute("SELECT * FROM users WHERE uid = ?", (uid,))
+            user = cursor.fetchone()
+
+            if user:
+                user_dict = dict_from_row(user)
+                conn.close()
+                return jsonify(user_dict)
+            else:
+                # 不再自動建立使用者 - 使用者必須先透過 POST /api/users 建立
+                conn.close()
+                return jsonify({'error': 'User not found', 'uid': uid}), 404
+
+        elif request.method == 'PUT':
+            data = request.json
+            log_with_time(f"更新使用者資料 - UID: {uid}")
+
+            # 檢查使用者是否存在
+            cursor.execute("SELECT uid FROM users WHERE uid = ?", (uid,))
+            if not cursor.fetchone():
+                conn.close()
+                return jsonify({'error': 'User not found'}), 404
+
+            # 更新使用者資料
+            cursor.execute("""
+                UPDATE users
+                SET name = ?,
+                    gender = ?,
+                    birth_date = ?,
+                    phone = ?,
+                    email = ?,
+                    emergency_contact = ?,
+                    medical_history = ?,
+                    allergies = ?
+                WHERE uid = ?
+            """, (
+                data.get('name'),
+                data.get('gender'),
+                data.get('birth_date'),
+                data.get('phone'),
+                data.get('email'),
+                data.get('emergency_contact'),
+                data.get('medical_history'),
+                data.get('allergies'),
+                uid
+            ))
+            conn.commit()
+
+            # 取得更新後的使用者資料
+            cursor.execute("SELECT * FROM users WHERE uid = ?", (uid,))
+            updated_user = dict_from_row(cursor.fetchone())
+            conn.close()
+
+            log_with_time(f"使用者資料更新成功 - UID: {uid}")
+            return jsonify(updated_user), 200
+
+    except Exception as e:
+        log_with_time(f"使用者操作錯誤: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/users', methods=['GET', 'POST'])
+def users():
+    """使用者列表或建立使用者"""
+    try:
+        if request.method == 'POST':
+            data = request.json
+            uid = data.get('uid', '').strip()
+            name = data.get('name', '').strip()
+
+            log_with_time(f"使用者註冊請求 - UID: {uid}, 姓名: {name}")
+
+            # 驗證必填欄位
+            if not uid or not name:
+                log_with_time(f"註冊失敗 - UID 或姓名為空")
+                return jsonify({'error': 'UID and name are required'}), 400
+
+            conn = get_db_connection()
+            cursor = conn.cursor()
+
+            # 檢查 UID 是否已存在
+            cursor.execute("SELECT uid FROM users WHERE uid = ?", (uid,))
+            if cursor.fetchone():
+                conn.close()
+                log_with_time(f"註冊失敗 - UID 已存在: {uid}")
+                return jsonify({'error': 'UID already exists'}), 400
+
+            cursor.execute("""
+                INSERT INTO users (uid, name, gender, birth_date, phone, email)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                uid,
+                name,
+                data.get('gender', 'male'),
+                data.get('birth_date'),
+                data.get('phone'),
+                data.get('email')
+            ))
+            conn.commit()
+            conn.close()
+
+            log_with_time(f"使用者註冊成功 - UID: {uid}")
+            return jsonify({'message': 'User registered successfully', 'uid': uid}), 201
+
+        # GET - 返回所有使用者
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM users")
+        users = [dict_from_row(row) for row in cursor.fetchall()]
+        conn.close()
+        return jsonify(users)
+
+    except Exception as e:
+        log_with_time(f"使用者API錯誤: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/token', methods=['POST'])
+def login():
+    """醫生登入"""
+    try:
+        data = request.json
+        username = data.get('username')
+        password = data.get('password')
+
+        log_with_time(f"登入嘗試 - 使用者: {username}")
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("SELECT * FROM doctors WHERE username = ?", (username,))
+        doctor = cursor.fetchone()
+        conn.close()
+
+        if doctor:
+            doctor_dict = dict_from_row(doctor)
+            log_with_time(f"找到醫生: {doctor_dict.get('name')}")
+            log_with_time(f"密碼Hash: {doctor_dict.get('password_hash')[:30]}...")
+
+            is_valid = check_password_hash(doctor_dict['password_hash'], password)
+            log_with_time(f"密碼驗證: {'✓ 通過' if is_valid else '✗ 失敗'}")
+
+            if is_valid:
+                access_token = create_access_token(identity=username)
+                log_with_time(f"登入成功 - Token 已發放")
+                return jsonify({
+                    'access_token': access_token,
+                    'doctor': {
+                        'username': username,
+                        'name': doctor_dict['name'],
+                        'department': doctor_dict['department']
+                    }
+                })
+        else:
+            log_with_time(f"錯誤 - 找不到使用者: {username}")
+
+        log_with_time(f"登入失敗 - Invalid credentials")
+        return jsonify({'error': 'Invalid credentials'}), 401
+
+    except Exception as e:
+        log_with_time(f"登入錯誤: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/register-doctor', methods=['POST'])
+def register_doctor():
+    """註冊醫生"""
+    try:
+        data = request.json
+        username = data.get('username')
+        password = data.get('password')
+        name = data.get('name')
+        department = data.get('department')
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # 檢查是否已存在
+        cursor.execute("SELECT * FROM doctors WHERE username = ?", (username,))
+        if cursor.fetchone():
+            conn.close()
+            return jsonify({'error': 'Username already exists'}), 400
+
+        # 建立新醫生
+        password_hash = generate_password_hash(password)
+        cursor.execute("""
+            INSERT INTO doctors (username, password_hash, name, department, phone)
+            VALUES (?, ?, ?, ?, ?)
+        """, (username, password_hash, name, department, data.get('phone', '')))
+
+        conn.commit()
+        conn.close()
+
+        return jsonify({'message': 'Doctor registered successfully'}), 201
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/vital-signs/<uid>', methods=['GET'])
+def get_vital_signs(uid):
+    """取得生理數據"""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT * FROM vital_signs
+            WHERE user_uid = ?
+            ORDER BY measured_at DESC
+            LIMIT 30
+        """, (uid,))
+
+        vital_signs = []
+        for row in cursor.fetchall():
+            data = dict_from_row(row)
+            # 轉換欄位名稱給前端使用
+            vital_signs.append({
+                'vital_id': data.get('vital_id'),
+                'user_uid': data.get('user_uid'),
+                'hr': data.get('heart_rate'),  # heart_rate -> hr
+                'sys': data.get('blood_pressure_systolic'),  # -> sys
+                'dia': data.get('blood_pressure_diastolic'),  # -> dia
+                'temp': data.get('body_temperature'),  # -> temp
+                'spo2': data.get('spo2'),
+                'measured_at': data.get('measured_at'),
+                'created_at': data.get('created_at'),
+                # 保留原始欄位名稱以便相容
+                'heart_rate': data.get('heart_rate'),
+                'blood_pressure_systolic': data.get('blood_pressure_systolic'),
+                'blood_pressure_diastolic': data.get('blood_pressure_diastolic'),
+                'body_temperature': data.get('body_temperature')
+            })
+        conn.close()
+        return jsonify(vital_signs)
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/vital-signs', methods=['POST'])
+def create_vital_signs():
+    """記錄生理數據"""
+    try:
+        data = request.json
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            INSERT INTO vital_signs
+            (user_uid, heart_rate, blood_pressure_systolic, blood_pressure_diastolic,
+             body_temperature, spo2, measured_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (
+            data.get('user_uid'),
+            data.get('heart_rate'),
+            data.get('blood_pressure_systolic'),
+            data.get('blood_pressure_diastolic'),
+            data.get('body_temperature'),
+            data.get('spo2'),
+            data.get('measured_at', get_taipei_time().isoformat())
+        ))
+
+        conn.commit()
+        vital_id = cursor.lastrowid
+
+        # ========== 使用專家系統進行智能分析 ==========
+        try:
+            # 準備當前數據
+            current_data = {
+                'hr': data.get('heart_rate'),
+                'sys': data.get('blood_pressure_systolic'),
+                'dia': data.get('blood_pressure_diastolic'),
+                'temp': data.get('body_temperature'),
+                'spo2': data.get('spo2')
+            }
+
+            # 獲取歷史數據用於趨勢分析
+            cursor.execute("""
+                SELECT heart_rate as hr, blood_pressure_systolic as sys,
+                       blood_pressure_diastolic as dia, body_temperature as temp,
+                       spo2
+                FROM vital_signs
+                WHERE user_uid = ?
+                ORDER BY measured_at DESC
+                LIMIT 10
+            """, (data.get('user_uid'),))
+
+            history_data = []
+            for row in cursor.fetchall():
+                row_dict = dict_from_row(row)
+                if row_dict:
+                    history_data.append(row_dict)
+
+            # 調用專家系統分析
+            alerts = expert_system.analyze(
+                current_data=current_data,
+                history_data=history_data if len(history_data) > 1 else None
+            )
+
+            # 將專家系統產生的警報儲存到資料庫
+            for alert in alerts:
+                cursor.execute("""
+                    INSERT INTO health_alerts
+                    (user_uid, alert_type, severity, message, threshold_exceeded,
+                     rule_id, recommendation, explanation, confidence)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    data.get('user_uid'),
+                    alert['alert_type'],
+                    alert['severity'],
+                    alert['message'],
+                    None,  # threshold_exceeded (保留舊欄位)
+                    alert['rule_id'],
+                    alert['recommendation'],
+                    alert['explanation'],
+                    alert['confidence']
+                ))
+
+            conn.commit()
+
+        except Exception as e:
+            log_with_time(f"專家系統分析錯誤: {e}")
+            # 如果專家系統失敗，不影響數據儲存
+            pass
+
+        conn.close()
+        return jsonify({'id': vital_id, **data, 'alerts_generated': len(alerts) if 'alerts' in locals() else 0}), 201
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/statistics/<uid>', methods=['GET'])
+def get_statistics(uid):
+    """取得統計資料"""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # 計算統計資料
+        cursor.execute("""
+            SELECT
+                AVG(heart_rate) as avg_heart_rate,
+                AVG(blood_pressure_systolic) as avg_bp_sys,
+                AVG(blood_pressure_diastolic) as avg_bp_dia,
+                AVG(body_temperature) as avg_temperature,
+                COUNT(*) as total_measurements
+            FROM vital_signs
+            WHERE user_uid = ?
+            AND measured_at >= datetime('now', '-30 days')
+        """, (uid,))
+
+        stats = dict_from_row(cursor.fetchone())
+
+        # 計算警報數量
+        cursor.execute("""
+            SELECT COUNT(*) as alert_count
+            FROM health_alerts
+            WHERE user_uid = ?
+            AND resolved = 0
+        """, (uid,))
+
+        alert_count = cursor.fetchone()[0]
+        conn.close()
+
+        result = {
+            'avg_heart_rate': int(stats['avg_heart_rate']) if stats['avg_heart_rate'] else 0,
+            'avg_blood_pressure': f"{int(stats['avg_bp_sys']) if stats['avg_bp_sys'] else 0}/{int(stats['avg_bp_dia']) if stats['avg_bp_dia'] else 0}",
+            'avg_temperature': float(stats['avg_temperature']) if stats['avg_temperature'] else 0,
+            'total_measurements': stats['total_measurements'],
+            'alerts_count': alert_count
+        }
+
+        return jsonify(result)
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/alerts/<uid>', methods=['GET'])
+def get_alerts(uid):
+    """取得健康警報"""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT * FROM health_alerts
+            WHERE user_uid = ?
+            ORDER BY created_at DESC
+            LIMIT 20
+        """, (uid,))
+
+        alerts = [dict_from_row(row) for row in cursor.fetchall()]
+        conn.close()
+        return jsonify(alerts)
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/alerts/<int:alert_id>/resolve', methods=['PUT'])
+@jwt_required()
+def resolve_alert(alert_id):
+    """處理警報"""
+    try:
+        doctor_username = get_jwt_identity()
+        data = request.json
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            UPDATE health_alerts
+            SET resolved = 1,
+                resolved_at = ?,
+                resolved_by = ?,
+                resolution_notes = ?
+            WHERE alert_id = ?
+        """, (get_taipei_time().isoformat(), doctor_username, data.get('notes', ''), alert_id))
+
+        conn.commit()
+
+        # 取得更新後的警報
+        cursor.execute("SELECT * FROM health_alerts WHERE alert_id = ?", (alert_id,))
+        alert = cursor.fetchone()
+        conn.close()
+
+        if alert:
+            return jsonify(dict_from_row(alert))
+        else:
+            return jsonify({'error': 'Alert not found'}), 404
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/expert-analysis', methods=['POST'])
+def expert_analysis():
+    """
+    專家系統分析端點 - 即時分析生理數據
+
+    Request Body:
+    {
+        "user_uid": "TEST001",
+        "current_data": {
+            "hr": 110,
+            "sys": 155,
+            "dia": 95,
+            "temp": 36.8,
+            "spo2": 97
+        }
+    }
+
+    Returns:
+    {
+        "alerts": [
+            {
+                "rule_id": "HR001",
+                "severity": "high",
+                "message": "心率過高: 110 bpm",
+                "recommendation": "建議立即休息",
+                "explanation": "...",
+                "confidence": 0.85
+            }
+        ]
+    }
+    """
+    try:
+        data = request.json
+        user_uid = data.get('user_uid')
+        current_data = data.get('current_data')
+
+        if not current_data:
+            return jsonify({'error': 'Missing current_data'}), 400
+
+        # 獲取歷史數據
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT heart_rate as hr, blood_pressure_systolic as sys,
+                   blood_pressure_diastolic as dia, body_temperature as temp,
+                   spo2
+            FROM vital_signs
+            WHERE user_uid = ?
+            ORDER BY measured_at DESC
+            LIMIT 10
+        """, (user_uid,))
+
+        history_data = []
+        for row in cursor.fetchall():
+            row_dict = dict_from_row(row)
+            if row_dict:
+                history_data.append(row_dict)
+
+        conn.close()
+
+        # 調用專家系統分析
+        alerts = expert_system.analyze(
+            current_data=current_data,
+            history_data=history_data if len(history_data) > 1 else None
+        )
+
+        return jsonify({
+            'success': True,
+            'alerts': alerts,
+            'alerts_count': len(alerts),
+            'analyzed_at': get_taipei_time().isoformat()
+        })
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/iot/data', methods=['POST'])
+def receive_iot_data():
+    """接收真實IoT裝置數據（含專家系統分析）"""
+    try:
+        data = request.json
+
+        log_with_time(f"IoT數據接收 - UID: {data.get('device_uid')}")
+        log_with_time(f"  心率: {data.get('heart_rate')} bpm")
+        log_with_time(f"  血壓: {data.get('blood_pressure_systolic')}/{data.get('blood_pressure_diastolic')} mmHg")
+        log_with_time(f"  體溫: {data.get('temperature')} °C")
+        log_with_time(f"  血氧: {data.get('spo2')} %")
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # 插入生理數據
+        cursor.execute("""
+            INSERT INTO vital_signs
+            (user_uid, heart_rate, blood_pressure_systolic, blood_pressure_diastolic,
+             body_temperature, spo2, measured_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (
+            data.get('device_uid') or data.get('user_uid'),  # 支援兩種欄位名稱
+            data.get('heart_rate'),
+            data.get('blood_pressure_systolic'),
+            data.get('blood_pressure_diastolic'),
+            data.get('temperature') or data.get('body_temperature'),  # 支援兩種欄位名稱
+            data.get('spo2'),
+            data.get('timestamp') or data.get('measured_at') or get_taipei_time().isoformat()
+        ))
+
+        conn.commit()
+        data_id = cursor.lastrowid
+
+        # ========== 整合專家系統分析 ==========
+        alerts = []
+        try:
+            # 準備當前數據
+            current_data = {
+                'hr': data.get('heart_rate'),
+                'sys': data.get('blood_pressure_systolic'),
+                'dia': data.get('blood_pressure_diastolic'),
+                'temp': data.get('temperature') or data.get('body_temperature'),
+                'spo2': data.get('spo2')
+            }
+
+            user_uid = data.get('device_uid') or data.get('user_uid')
+
+            # 獲取歷史數據用於趨勢分析
+            cursor.execute("""
+                SELECT heart_rate as hr, blood_pressure_systolic as sys,
+                       blood_pressure_diastolic as dia, body_temperature as temp,
+                       spo2
+                FROM vital_signs
+                WHERE user_uid = ?
+                ORDER BY measured_at DESC
+                LIMIT 10
+            """, (user_uid,))
+
+            history_data = []
+            for row in cursor.fetchall():
+                row_dict = dict_from_row(row)
+                if row_dict:
+                    history_data.append(row_dict)
+
+            # 調用專家系統分析
+            alerts = expert_system.analyze(
+                current_data=current_data,
+                history_data=history_data if len(history_data) > 1 else None
+            )
+
+            log_with_time(f"  專家系統產生 {len(alerts)} 個警報")
+
+            # 將專家系統產生的警報儲存到資料庫
+            for alert in alerts:
+                cursor.execute("""
+                    INSERT INTO health_alerts
+                    (user_uid, alert_type, severity, message, threshold_exceeded,
+                     rule_id, recommendation, explanation, confidence)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    user_uid,
+                    alert['alert_type'],
+                    alert['severity'],
+                    alert['message'],
+                    None,
+                    alert['rule_id'],
+                    alert['recommendation'],
+                    alert['explanation'],
+                    alert['confidence']
+                ))
+                log_with_time(f"    - {alert['rule_id']}: {alert['severity'].upper()} - {alert['message']}")
+
+            conn.commit()
+
+        except Exception as e:
+            log_with_time(f"  專家系統錯誤: {e}")
+            # 如果專家系統失敗，不影響數據儲存
+            pass
+
+        conn.close()
+
+        return jsonify({
+            'status': 'success',
+            'message': 'IoT data received and analyzed',
+            'data_id': data_id,
+            'alerts_generated': len(alerts)
+        }), 201
+
+    except Exception as e:
+        log_with_time(f"IoT數據錯誤: {e}")
+        return jsonify({'error': str(e)}), 500
+
+if __name__ == '__main__':
+    print("="*50)
+    print("智慧醫療IoT系統 - SQLite 版本")
+    print("="*50)
+
+    # 測試資料庫連線
+    try:
+        if not os.path.exists(DB_PATH):
+            print(f"\n⚠ 資料庫不存在，正在自動建立...")
+            # 自動執行 init_db.py
+            import subprocess
+            result = subprocess.run(['python', '../../init_db.py'],
+                                  capture_output=True, text=True, cwd=os.path.dirname(__file__))
+            if result.returncode == 0:
+                print("✓ 資料庫建立成功")
+            else:
+                print(f"✗ 資料庫建立失敗")
+                print("請手動執行: python init_db.py")
+
+        if os.path.exists(DB_PATH):
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) as count FROM users")
+            user_count = cursor.fetchone()[0]
+            cursor.execute("SELECT COUNT(*) as count FROM doctors")
+            doctor_count = cursor.fetchone()[0]
+            conn.close()
+
+            print(f"\n✓ SQLite 資料庫連線成功")
+            print(f"✓ 資料庫路徑：{DB_PATH}")
+            print(f"✓ 資料庫中有 {user_count} 個使用者")
+            print(f"✓ 資料庫中有 {doctor_count} 個醫生")
+
+    except Exception as e:
+        print(f"\n✗ 資料庫連線失敗：{e}")
+        print("\n請執行 setup_sqlite.py 設定資料庫")
+
+    print(f"\n伺服器啟動於: http://localhost:5000")
+    print("前端請開啟: frontend/index.html")
+    print("\n按 Ctrl+C 停止伺服器")
+    print("="*50)
+
+    app.run(debug=True, port=5000, host='0.0.0.0')

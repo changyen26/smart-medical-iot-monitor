@@ -1,0 +1,99 @@
+import axios from 'axios';
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+
+// 創建 axios 實例
+const apiClient = axios.create({
+  baseURL: API_BASE_URL,
+  timeout: 10000,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+// 請求攔截器 - 添加 token
+apiClient.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => {
+    return Promise.reject(error);
+  }
+);
+
+// 響應攔截器 - 處理錯誤
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      // Token 過期或無效，清除本地存儲並重定向到登入頁
+      localStorage.removeItem('token');
+      localStorage.removeItem('currentUser');
+      localStorage.removeItem('currentDoctor');
+      window.location.href = '/';
+    }
+    return Promise.reject(error);
+  }
+);
+
+// API 服務
+const api = {
+  // 健康檢查
+  healthCheck: () => apiClient.get('/health'),
+
+  // 使用者相關
+  userLogin: (uid) => apiClient.get(`/users/${uid}`),
+  getUser: (uid) => apiClient.get(`/users/${uid}`),
+  getAllUsers: () => apiClient.get('/users'),
+  createUser: (userData) => apiClient.post('/users', userData),
+  updateUser: (uid, userData) => apiClient.put(`/users/${uid}`, userData),
+
+  // 醫生相關
+  doctorLogin: (username, password) =>
+    apiClient.post('/token', { username, password }),
+  registerDoctor: (doctorData) =>
+    apiClient.post('/register-doctor', doctorData),
+
+  // 生理數據
+  getVitalSigns: (uid, limit = 30) =>
+    apiClient.get(`/vital-signs/${uid}`, { params: { limit } }),
+  createVitalSigns: (vitalData) =>
+    apiClient.post('/vital-signs', vitalData),
+
+  // 統計資料
+  getStatistics: (uid) => apiClient.get(`/statistics/${uid}`),
+
+  // 健康警報
+  getAlerts: (uid) => apiClient.get(`/alerts/${uid}`),
+  resolveAlert: (alertId, notes) =>
+    apiClient.put(`/alerts/${alertId}/resolve`, { notes }),
+
+  // 專家系統分析
+  expertAnalysis: (uid, currentData) =>
+    apiClient.post('/expert-analysis', {
+      user_uid: uid,
+      current_data: currentData
+    }),
+
+  // IoT 數據
+  sendIoTData: (data) => apiClient.post('/iot/data', data),
+
+  // Token 管理
+  setToken: (token) => {
+    localStorage.setItem('token', token);
+  },
+
+  getToken: () => {
+    return localStorage.getItem('token');
+  },
+
+  clearToken: () => {
+    localStorage.removeItem('token');
+  },
+};
+
+export default api;
