@@ -48,6 +48,38 @@ expert_system = MedicalExpertSystem()
 # 台北時區 (UTC+8)
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
+# 自動初始化資料庫 (在模組導入時執行)
+def init_db_on_startup():
+    """啟動時初始化資料庫"""
+    if not os.path.exists(DB_PATH):
+        print(f"\n⚠ 資料庫不存在，正在自動建立...")
+        print(f"資料庫路徑: {DB_PATH}")
+
+        # 生產環境直接調用初始化函數
+        if os.environ.get('FLASK_ENV') == 'production':
+            try:
+                from init_db_production import init_database
+                init_database()
+                print("✓ 生產環境資料庫建立成功")
+            except Exception as e:
+                print(f"✗ 資料庫建立失敗: {e}")
+                import traceback
+                traceback.print_exc()
+        else:
+            # 本地開發環境執行腳本
+            import subprocess
+            result = subprocess.run(['python', 'init_db_production.py'],
+                                  capture_output=True, text=True, cwd=os.path.dirname(__file__))
+            if result.returncode == 0:
+                print("✓ 資料庫建立成功")
+            else:
+                print(f"✗ 資料庫建立失敗")
+                print(result.stderr)
+
+# 在生產環境中自動初始化
+if os.environ.get('FLASK_ENV') == 'production':
+    init_db_on_startup()
+
 def get_taipei_time():
     """取得台北時間"""
     return datetime.now(TAIPEI_TZ)
