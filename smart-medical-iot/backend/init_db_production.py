@@ -1,0 +1,137 @@
+"""
+生產環境資料庫初始化腳本
+用於在 Zeabur 等容器環境中自動創建資料庫
+"""
+import sqlite3
+import os
+from werkzeug.security import generate_password_hash
+
+# 資料庫路徑
+if os.environ.get('FLASK_ENV') == 'production':
+    DB_PATH = '/tmp/smart_medical.db'
+else:
+    DB_PATH = os.path.join(os.path.dirname(__file__), 'smart_medical.db')
+
+def init_database():
+    """初始化資料庫"""
+    print(f"初始化資料庫: {DB_PATH}")
+
+    # 如果資料庫已存在,刪除它
+    if os.path.exists(DB_PATH):
+        print("資料庫已存在,刪除舊資料庫...")
+        os.remove(DB_PATH)
+
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    # 建立 users 表
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            uid TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            gender TEXT,
+            birth_date TEXT,
+            phone TEXT,
+            email TEXT,
+            emergency_contact TEXT,
+            medical_history TEXT,
+            allergies TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 建立 doctors 表
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS doctors (
+            doctor_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            name TEXT NOT NULL,
+            department TEXT,
+            phone TEXT,
+            email TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 建立 vital_signs 表
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS vital_signs (
+            vital_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_uid TEXT NOT NULL,
+            heart_rate INTEGER,
+            blood_pressure_systolic INTEGER,
+            blood_pressure_diastolic INTEGER,
+            body_temperature REAL,
+            spo2 INTEGER,
+            respiratory_rate INTEGER,
+            blood_glucose INTEGER,
+            measured_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_uid) REFERENCES users(uid)
+        )
+    """)
+
+    # 建立 health_alerts 表
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS health_alerts (
+            alert_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_uid TEXT NOT NULL,
+            alert_type TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            message TEXT NOT NULL,
+            threshold_exceeded REAL,
+            resolved INTEGER DEFAULT 0,
+            resolved_at TIMESTAMP,
+            resolved_by TEXT,
+            resolution_notes TEXT,
+            rule_id TEXT,
+            recommendation TEXT,
+            explanation TEXT,
+            confidence REAL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_uid) REFERENCES users(uid)
+        )
+    """)
+
+    # 插入測試使用者
+    test_users = [
+        ('TEST001', '測試使用者001', 'male', '1990-01-01', '0912345678', 'test001@example.com'),
+        ('TEST002', '測試使用者002', 'female', '1992-05-15', '0923456789', 'test002@example.com'),
+        ('TEST003', '測試使用者003', 'male', '1988-08-20', '0934567890', 'test003@example.com'),
+    ]
+
+    for user in test_users:
+        try:
+            cursor.execute("""
+                INSERT INTO users (uid, name, gender, birth_date, phone, email)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, user)
+            print(f"✓ 創建測試使用者: {user[1]} ({user[0]})")
+        except sqlite3.IntegrityError:
+            print(f"  使用者已存在: {user[0]}")
+
+    # 插入測試醫生帳號
+    password_hash = generate_password_hash('doctor123')
+    try:
+        cursor.execute("""
+            INSERT INTO doctors (username, password_hash, name, department, phone)
+            VALUES (?, ?, ?, ?, ?)
+        """, ('doctor1', password_hash, '王醫師', '心臟科', '0987654321'))
+        print(f"✓ 創建測試醫生: doctor1 (密碼: doctor123)")
+    except sqlite3.IntegrityError:
+        print(f"  醫生帳號已存在: doctor1")
+
+    conn.commit()
+    conn.close()
+
+    print(f"✓ 資料庫初始化完成: {DB_PATH}")
+    return True
+
+if __name__ == '__main__':
+    try:
+        init_database()
+        print("\n資料庫初始化成功!")
+    except Exception as e:
+        print(f"\n資料庫初始化失敗: {e}")
+        exit(1)

@@ -36,7 +36,11 @@ CORS(app, resources={
 jwt = JWTManager(app)
 
 # SQLite 資料庫路徑
-DB_PATH = os.path.join(os.path.dirname(__file__), 'smart_medical.db')
+# 在容器環境中使用 /tmp 目錄以避免權限問題
+if os.environ.get('FLASK_ENV') == 'production':
+    DB_PATH = '/tmp/smart_medical.db'
+else:
+    DB_PATH = os.path.join(os.path.dirname(__file__), 'smart_medical.db')
 
 # 初始化專家系統
 expert_system = MedicalExpertSystem()
@@ -733,15 +737,26 @@ if __name__ == '__main__':
     try:
         if not os.path.exists(DB_PATH):
             print(f"\n⚠ 資料庫不存在，正在自動建立...")
-            # 自動執行 init_db.py
-            import subprocess
-            result = subprocess.run(['python', '../../init_db.py'],
-                                  capture_output=True, text=True, cwd=os.path.dirname(__file__))
-            if result.returncode == 0:
-                print("✓ 資料庫建立成功")
+            print(f"資料庫路徑: {DB_PATH}")
+
+            # 生產環境直接調用初始化函數
+            if os.environ.get('FLASK_ENV') == 'production':
+                try:
+                    from init_db_production import init_database
+                    init_database()
+                    print("✓ 生產環境資料庫建立成功")
+                except Exception as e:
+                    print(f"✗ 資料庫建立失敗: {e}")
             else:
-                print(f"✗ 資料庫建立失敗")
-                print("請手動執行: python init_db.py")
+                # 本地開發環境執行腳本
+                import subprocess
+                result = subprocess.run(['python', '../../init_db.py'],
+                                      capture_output=True, text=True, cwd=os.path.dirname(__file__))
+                if result.returncode == 0:
+                    print("✓ 資料庫建立成功")
+                else:
+                    print(f"✗ 資料庫建立失敗")
+                    print("請手動執行: python init_db.py")
 
         if os.path.exists(DB_PATH):
             conn = get_db_connection()
