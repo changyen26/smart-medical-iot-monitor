@@ -13,15 +13,21 @@ import os
 from expert_system import MedicalExpertSystem
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = 'your-secret-key-change-in-production'
-app.config['JWT_SECRET_KEY'] = 'jwt-secret-key'
+# 從環境變數讀取密鑰，如果沒有則使用預設值（生產環境應設定環境變數）
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'your-secret-key-change-in-production')
+app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'jwt-secret-key')
 app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=1)
 
 # 初始化擴展
-# 允許來自 React 開發伺服器的請求
+# 允許來自 React 開發伺服器和 Zeabur 部署的請求
 CORS(app, resources={
     r"/api/*": {
-        "origins": ["http://localhost:3000", "http://127.0.0.1:3000"],
+        "origins": [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "https://doctor.zeabur.app",
+            "https://doctor-backend.zeabur.app"
+        ],
         "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         "allow_headers": ["Content-Type", "Authorization"],
         "supports_credentials": True
