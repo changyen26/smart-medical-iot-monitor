@@ -722,6 +722,9 @@ def receive_iot_data():
         return jsonify({'error': str(e)}), 500
 
 if __name__ == '__main__':
+    # 從環境變數讀取 PORT，Zeabur 使用 WEB_PORT
+    port = int(os.environ.get('PORT', 5000))
+
     print("="*50)
     print("智慧醫療IoT系統 - SQLite 版本")
     print("="*50)
@@ -758,9 +761,11 @@ if __name__ == '__main__':
         print(f"\n✗ 資料庫連線失敗：{e}")
         print("\n請執行 setup_sqlite.py 設定資料庫")
 
-    print(f"\n伺服器啟動於: http://localhost:5000")
+    print(f"\n伺服器啟動於: http://0.0.0.0:{port}")
     print("前端請開啟: frontend/index.html")
     print("\n按 Ctrl+C 停止伺服器")
     print("="*50)
 
-    app.run(debug=True, port=5000, host='0.0.0.0')
+    # 生產環境關閉 debug 模式
+    is_production = os.environ.get('FLASK_ENV') == 'production'
+    app.run(debug=not is_production, port=port, host='0.0.0.0')
