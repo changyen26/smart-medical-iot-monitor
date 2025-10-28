@@ -227,6 +227,57 @@ def cleanup_empty_uid():
         log_with_time(f"清除空UID錯誤: {e}")
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/check-uid/<uid>', methods=['GET'])
+def check_uid(uid):
+    """
+    檢查 UID 是否已註冊 (專為 IoT 裝置設計)
+
+    回傳格式:
+    - 已註冊: {"registered": true, "user": {...}}
+    - 未註冊: {"registered": false, "uid": "xxx", "message": "User not found"}
+    """
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("SELECT * FROM users WHERE uid = ?", (uid,))
+        user = cursor.fetchone()
+        conn.close()
+
+        if user:
+            user_dict = dict_from_row(user)
+            log_with_time(f"IoT 裝置查詢 UID: {uid} - 已註冊 ({user_dict.get('name')})")
+
+            # 從待註冊列表移除（如果存在）
+            if uid in pending_registrations:
+                del pending_registrations[uid]
+
+            return jsonify({
+                'registered': True,
+                'user': {
+                    'uid': user_dict['uid'],
+                    'name': user_dict['name'],
+                    'gender': user_dict.get('gender'),
+                    'birth_date': user_dict.get('birth_date')
+                }
+            }), 200
+        else:
+            log_with_time(f"IoT 裝置查詢 UID: {uid} - 未註冊")
+
+            # 加入待註冊列表
+            pending_registrations[uid] = get_taipei_time()
+
+            return jsonify({
+                'registered': False,
+                'uid': uid,
+                'message': 'User not found. Please register this UID first.',
+                'registration_url': f'/api/users'
+            }), 404
+
+    except Exception as e:
+        log_with_time(f"檢查 UID 錯誤: {e}")
+        return jsonify({'error': str(e)}), 500
+
 @app.route('/api/pending-registrations', methods=['GET'])
 def get_pending_registrations():
     """取得待註冊的 RFID 列表 (供前端輪詢)"""
