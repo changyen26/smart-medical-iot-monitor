@@ -38,9 +38,14 @@ CORS(app, resources={
 jwt = JWTManager(app)
 
 # SQLite 資料庫路徑
-# 在容器環境中使用 /tmp 目錄以避免權限問題
+# 使用持久化存儲目錄，避免容器重啟後資料遺失
 if os.environ.get('FLASK_ENV') == 'production':
-    DB_PATH = '/tmp/smart_medical.db'
+    # 優先使用環境變數指定的資料庫路徑
+    # Zeabur/Railway 等平台可設定 DATA_DIR 環境變數指向持久化卷
+    data_dir = os.environ.get('DATA_DIR', '/data')
+    # 確保目錄存在
+    os.makedirs(data_dir, exist_ok=True)
+    DB_PATH = os.path.join(data_dir, 'smart_medical.db')
 else:
     DB_PATH = os.path.join(os.path.dirname(__file__), 'smart_medical.db')
 
