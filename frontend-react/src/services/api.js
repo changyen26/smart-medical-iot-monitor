@@ -1,6 +1,33 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+// 智能檢測 API URL
+const getApiBaseUrl = () => {
+  // 優先使用環境變數
+  if (import.meta.env.VITE_API_URL) {
+    return import.meta.env.VITE_API_URL;
+  }
+
+  // 根據當前域名自動選擇後端 URL
+  const hostname = window.location.hostname;
+
+  if (hostname === 'doctor.changyen.app') {
+    return 'https://doctor-backend.changyen.app/api';
+  } else if (hostname === 'doctor.zeabur.app') {
+    return 'https://doctor-backend.zeabur.app/api';
+  } else if (hostname === 'localhost' || hostname === '127.0.0.1') {
+    return 'http://localhost:5000/api';
+  }
+
+  // 預設值
+  return 'http://localhost:5000/api';
+};
+
+const API_BASE_URL = getApiBaseUrl();
+
+// 在開發環境輸出 API URL 供調試
+if (import.meta.env.DEV) {
+  console.log('🔗 API Base URL:', API_BASE_URL);
+}
 
 // 創建 axios 實例
 const apiClient = axios.create({
