@@ -938,12 +938,17 @@ def receive_iot_data():
         return jsonify({'error': str(e)}), 500
 
 if __name__ == '__main__':
+    import sys
+    # 強制禁用輸出緩衝
+    sys.stdout.reconfigure(line_buffering=True)
+    sys.stderr.reconfigure(line_buffering=True)
+
     # 從環境變數讀取 PORT，Zeabur 使用 WEB_PORT
     port = int(os.environ.get('PORT', 5000))
 
-    print("="*50)
-    print("智慧醫療IoT系統 - SQLite 版本")
-    print("="*50)
+    print("="*50, flush=True)
+    print("智慧醫療IoT系統 - SQLite 版本", flush=True)
+    print("="*50, flush=True)
 
     # 測試資料庫連線
     try:
@@ -988,10 +993,10 @@ if __name__ == '__main__':
         print(f"\n✗ 資料庫連線失敗：{e}")
         print("\n請執行 setup_sqlite.py 設定資料庫")
 
-    print(f"\n伺服器啟動於: http://0.0.0.0:{port}")
-    print("前端請開啟: frontend/index.html")
-    print("\n按 Ctrl+C 停止伺服器")
-    print("="*50)
+    print(f"\n伺服器啟動於: http://0.0.0.0:{port}", flush=True)
+    print("前端請開啟: frontend/index.html", flush=True)
+    print("\n按 Ctrl+C 停止伺服器", flush=True)
+    print("="*50, flush=True)
 
     # 生產環境關閉 debug 模式
     is_production = os.environ.get('FLASK_ENV') == 'production'
