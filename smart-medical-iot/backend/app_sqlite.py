@@ -116,10 +116,97 @@ def health_check():
     """健康檢查"""
     try:
         conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # 檢查資料庫表是否存在
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        tables = [row[0] for row in cursor.fetchall()]
+
+        # 統計數據
+        stats = {}
+        if 'users' in tables:
+            cursor.execute("SELECT COUNT(*) FROM users")
+            stats['users_count'] = cursor.fetchone()[0]
+        if 'doctors' in tables:
+            cursor.execute("SELECT COUNT(*) FROM doctors")
+            stats['doctors_count'] = cursor.fetchone()[0]
+        if 'vital_signs' in tables:
+            cursor.execute("SELECT COUNT(*) FROM vital_signs")
+            stats['vital_signs_count'] = cursor.fetchone()[0]
+
         conn.close()
-        return jsonify({'status': 'healthy', 'database': 'connected', 'type': 'sqlite'})
+
+        return jsonify({
+            'status': 'healthy',
+            'database': 'connected',
+            'type': 'sqlite',
+            'db_path': DB_PATH,
+            'tables': tables,
+            'stats': stats
+        })
     except Exception as e:
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+        import traceback
+        return jsonify({
+            'status': 'error',
+            'message': str(e),
+            'traceback': traceback.format_exc()
+        }), 500
+
+@app.route('/api/init-database', methods=['POST'])
+def init_database_endpoint():
+    """手動初始化資料庫（緊急修復用）"""
+    try:
+        import traceback
+
+        log_with_time("開始手動初始化資料庫...")
+
+        # 檢查資料庫是否已存在
+        if os.path.exists(DB_PATH):
+            log_with_time(f"資料庫已存在於: {DB_PATH}")
+
+            # 檢查表結構
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            existing_tables = [row[0] for row in cursor.fetchall()]
+            conn.close()
+
+            if len(existing_tables) > 0:
+                return jsonify({
+                    'status': 'already_initialized',
+                    'message': 'Database already has tables',
+                    'tables': existing_tables,
+                    'db_path': DB_PATH
+                }), 200
+
+        # 執行初始化
+        try:
+            from init_db_production import init_database
+            init_database()
+            log_with_time("✓ 資料庫初始化成功")
+
+            return jsonify({
+                'status': 'success',
+                'message': 'Database initialized successfully',
+                'db_path': DB_PATH
+            }), 201
+
+        except Exception as init_error:
+            log_with_time(f"✗ 資料庫初始化失敗: {init_error}")
+            return jsonify({
+                'status': 'error',
+                'message': str(init_error),
+                'traceback': traceback.format_exc()
+            }), 500
+
+    except Exception as e:
+        import traceback
+        log_with_time(f"初始化端點錯誤: {e}")
+        return jsonify({
+            'status': 'error',
+            'message': str(e),
+            'traceback': traceback.format_exc()
+        }), 500
 
 @app.route('/api/cleanup-empty-uid', methods=['POST'])
 def cleanup_empty_uid():
