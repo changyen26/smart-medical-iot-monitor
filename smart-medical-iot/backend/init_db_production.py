@@ -6,9 +6,12 @@ import sqlite3
 import os
 from werkzeug.security import generate_password_hash
 
-# 資料庫路徑
+# 資料庫路徑 - 與 app_sqlite.py 保持一致
 if os.environ.get('FLASK_ENV') == 'production':
-    DB_PATH = '/tmp/smart_medical.db'
+    # 使用持久化存儲目錄，避免容器重啟後資料遺失
+    data_dir = os.environ.get('DATA_DIR', '/data')
+    os.makedirs(data_dir, exist_ok=True)
+    DB_PATH = os.path.join(data_dir, 'smart_medical.db')
 else:
     DB_PATH = os.path.join(os.path.dirname(__file__), 'smart_medical.db')
 
