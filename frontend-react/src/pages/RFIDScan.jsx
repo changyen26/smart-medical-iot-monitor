@@ -242,7 +242,13 @@ const RFIDScan = () => {
               </div>
 
               {/* 其他入口 */}
-              <div className="text-center pt-4 border-t border-gray-200">
+              <div className="text-center pt-4 border-t border-gray-200 space-y-2">
+                <button
+                  onClick={() => navigate('/esp32-monitor')}
+                  className="block w-full text-green-600 hover:text-green-800 text-sm font-medium"
+                >
+                  📡 ESP32 即時監控 →
+                </button>
                 <button
                   onClick={() => navigate('/login')}
                   className="block w-full text-blue-600 hover:text-blue-800 text-sm font-medium"

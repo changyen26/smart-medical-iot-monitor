@@ -6,6 +6,7 @@ import Register from './pages/Register';
 import UserDashboard from './pages/UserDashboard';
 import DoctorDashboard from './pages/DoctorDashboard';
 import IoTSimulator from './pages/IoTSimulator';
+import ESP32Monitor from './pages/ESP32Monitor';
 import Loader from './components/Loader';
 
 // 受保護的路由組件
@@ -51,6 +52,7 @@ const AppRoutes = () => {
       <Route path="/register" element={<Register />} />
 
       <Route path="/iot-simulator" element={<IoTSimulator />} />
+      <Route path="/esp32-monitor" element={<ESP32Monitor />} />
 
       <Route
         path="/scan"
