@@ -13,6 +13,7 @@ const RFIDScan = () => {
   const [studentId, setStudentId] = useState('');
   const [name, setName] = useState('');
   const [notification, setNotification] = useState(null);
+  const [esp32Connected, setEsp32Connected] = useState(false);
   const { userLogin } = useAuth();
   const navigate = useNavigate();
 
@@ -30,6 +31,39 @@ const RFIDScan = () => {
     window.addEventListener('keypress', handleKeyPress);
     return () => window.removeEventListener('keypress', handleKeyPress);
   }, [rfidCode, showRegistration]);
+
+  // ESP32 待註冊列表輪詢
+  useEffect(() => {
+    let pollingInterval;
+
+    const pollPendingRegistrations = async () => {
+      try {
+        const response = await api.getPendingRegistrations();
+        const pendingList = response.data;
+
+        if (pendingList && pendingList.length > 0) {
+          // 有待註冊的 RFID，自動觸發註冊流程
+          const latestPending = pendingList[0];
+          if (latestPending.uid && latestPending.uid !== scannedRfid) {
+            setEsp32Connected(true);
+            await handleRFIDScan(latestPending.uid);
+          }
+        }
+      } catch (error) {
+        // 靜默失敗，不顯示錯誤
+        console.log('ESP32 polling:', error.message);
+      }
+    };
+
+    // 每秒輪詢一次
+    pollingInterval = setInterval(pollPendingRegistrations, 1000);
+
+    return () => {
+      if (pollingInterval) {
+        clearInterval(pollingInterval);
+      }
+    };
+  }, [scannedRfid]);
 
   const showNotification = (message, type = 'success') => {
     setNotification({ message, type });
@@ -110,7 +144,7 @@ const RFIDScan = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-blue-500 to-purple-600">
+    <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50">
       {notification && (
         <Notification
           message={notification.message}
@@ -120,39 +154,41 @@ const RFIDScan = () => {
       )}
 
       <div className="w-full max-w-2xl">
-        <div className="card fade-in">
+        <div className="card fade-in shadow-xl">
           {/* Header */}
           <div className="text-center mb-8">
             <div className="flex justify-center mb-4">
-              <div className="w-20 h-20 bg-blue-600 rounded-full flex items-center justify-center animate-pulse">
-                <Heart className="w-10 h-10 text-white" />
+              <div className="w-16 h-16 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-2xl flex items-center justify-center shadow-lg">
+                <Heart className="w-8 h-8 text-white animate-heartbeat" />
               </div>
             </div>
-            <h1 className="text-3xl font-bold text-gray-800 mb-2">
-              智慧醫療IoT系統
+            <h1 className="text-2xl font-bold text-gray-900 mb-1">
+              智慧醫療 IoT 系統
             </h1>
-            <p className="text-gray-600">請掃描 RFID 卡片開始量測</p>
+            <p className="text-gray-500 text-sm">Smart Medical Monitoring System</p>
           </div>
 
           {!showRegistration ? (
             <div className="space-y-6">
               {/* RFID 掃描區域 */}
-              <div className="bg-gradient-to-r from-blue-50 to-purple-50 rounded-xl p-8 text-center">
-                <div className="flex justify-center mb-4">
-                  <div className={`w-32 h-32 rounded-full flex items-center justify-center ${
-                    scanning ? 'bg-blue-600 animate-pulse' : 'bg-blue-100'
+              <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl p-8 text-center border border-blue-100">
+                <div className="flex justify-center mb-6">
+                  <div className={`w-28 h-28 rounded-2xl flex items-center justify-center transition-all duration-300 ${
+                    scanning
+                      ? 'bg-blue-600 shadow-lg shadow-blue-300 animate-breathe'
+                      : 'bg-white border-2 border-blue-200 shadow-md'
                   }`}>
-                    <Scan className={`w-16 h-16 ${
-                      scanning ? 'text-white' : 'text-blue-600'
+                    <Scan className={`w-14 h-14 transition-all ${
+                      scanning ? 'text-white animate-spin' : 'text-blue-600'
                     }`} />
                   </div>
                 </div>
 
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">
+                <h2 className="text-xl font-bold text-gray-800 mb-1">
                   {scanning ? '正在識別...' : '準備掃描'}
                 </h2>
-                <p className="text-gray-600 mb-6">
-                  請將 RFID 卡片靠近讀卡機
+                <p className="text-gray-500 text-sm mb-6">
+                  {scanning ? '系統處理中，請稍候' : '請將 RFID 卡片靠近讀卡機'}
                 </p>
 
                 {/* 手動輸入區域 */}
@@ -180,6 +216,16 @@ const RFIDScan = () => {
                 </div>
               </div>
 
+              {/* ESP32 連線狀態指示 */}
+              {esp32Connected && (
+                <div className="bg-green-50 border border-green-200 rounded-lg p-3 fade-in">
+                  <div className="flex items-center gap-2">
+                    <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+                    <span className="text-sm font-medium text-green-800">ESP32 RFID 讀卡機已連線</span>
+                  </div>
+                </div>
+              )}
+
               {/* 提示訊息 */}
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                 <h3 className="font-bold text-blue-800 mb-2">測試說明:</h3>
@@ -187,6 +233,7 @@ const RFIDScan = () => {
                   <li>• 使用現有帳號: TEST001, TEST002, TEST003</li>
                   <li>• 使用新 RFID 代碼會進入註冊流程</li>
                   <li>• 系統會自動識別並開始量測</li>
+                  <li>• 支援 ESP32 硬體讀卡機自動掃描</li>
                 </ul>
               </div>
 

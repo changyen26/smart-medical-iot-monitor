@@ -82,6 +82,9 @@ const api = {
   // IoT 數據
   sendIoTData: (data) => apiClient.post('/iot/data', data),
 
+  // ESP32 待註冊列表
+  getPendingRegistrations: () => apiClient.get('/pending-registrations'),
+
   // Token 管理
   setToken: (token) => {
     localStorage.setItem('token', token);

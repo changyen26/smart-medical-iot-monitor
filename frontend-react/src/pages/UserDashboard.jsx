@@ -372,7 +372,7 @@ const UserDashboard = () => {
             onItemClick={setActiveSection}
           />
 
-          <main className="flex-1">
+          <main className="flex-1 fade-in">
             {/* 儀表板 */}
             {activeSection === 'dashboard' && (
               <div className="space-y-6">
@@ -387,51 +387,61 @@ const UserDashboard = () => {
                 <div className="card">
                   <div className="flex items-center justify-between mb-6">
                     <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-                      <Heart className="w-5 h-5 text-red-500" />
+                      <Heart className="w-5 h-5 text-red-500 animate-heartbeat" />
                       即時生理參數
                     </h3>
                     <span className="flex items-center gap-2 text-sm text-green-600">
-                      <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
+                      <span className="w-2 h-2 bg-green-500 rounded-full animate-breathe"></span>
                       {isRefreshing ? '更新中...' : 'IoT 裝置連線中'}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-                    <VitalSignCard
-                      icon={Heart}
-                      label="心率 (HR)"
-                      value={vitalSigns?.hr || '--'}
-                      unit="bpm"
-                      status={getVitalStatus(vitalSigns?.hr, [60, 100])}
-                    />
-                    <VitalSignCard
-                      icon={Droplet}
-                      label="收縮壓 (SYS)"
-                      value={vitalSigns?.sys || '--'}
-                      unit="mmHg"
-                      status={getVitalStatus(vitalSigns?.sys, [90, 140])}
-                    />
-                    <VitalSignCard
-                      icon={Droplet}
-                      label="舒張壓 (DIA)"
-                      value={vitalSigns?.dia || '--'}
-                      unit="mmHg"
-                      status={getVitalStatus(vitalSigns?.dia, [60, 90])}
-                    />
-                    <VitalSignCard
-                      icon={Wind}
-                      label="血氧 (SpO2)"
-                      value={vitalSigns?.spo2 || '--'}
-                      unit="%"
-                      status={getVitalStatus(vitalSigns?.spo2, [95, 100])}
-                    />
-                    <VitalSignCard
-                      icon={Thermometer}
-                      label="體溫 (Temp)"
-                      value={vitalSigns?.temp ? Number(vitalSigns.temp).toFixed(1) : '--'}
-                      unit="°C"
-                      status={getVitalStatus(vitalSigns?.temp, [36.0, 37.5])}
-                    />
+                    <div className="fade-in stagger-1">
+                      <VitalSignCard
+                        icon={Heart}
+                        label="心率 (HR)"
+                        value={vitalSigns?.hr || '--'}
+                        unit="bpm"
+                        status={getVitalStatus(vitalSigns?.hr, [60, 100])}
+                      />
+                    </div>
+                    <div className="fade-in stagger-2">
+                      <VitalSignCard
+                        icon={Droplet}
+                        label="收縮壓 (SYS)"
+                        value={vitalSigns?.sys || '--'}
+                        unit="mmHg"
+                        status={getVitalStatus(vitalSigns?.sys, [90, 140])}
+                      />
+                    </div>
+                    <div className="fade-in stagger-3">
+                      <VitalSignCard
+                        icon={Droplet}
+                        label="舒張壓 (DIA)"
+                        value={vitalSigns?.dia || '--'}
+                        unit="mmHg"
+                        status={getVitalStatus(vitalSigns?.dia, [60, 90])}
+                      />
+                    </div>
+                    <div className="fade-in stagger-4">
+                      <VitalSignCard
+                        icon={Wind}
+                        label="血氧 (SpO2)"
+                        value={vitalSigns?.spo2 || '--'}
+                        unit="%"
+                        status={getVitalStatus(vitalSigns?.spo2, [95, 100])}
+                      />
+                    </div>
+                    <div className="fade-in stagger-5">
+                      <VitalSignCard
+                        icon={Thermometer}
+                        label="體溫 (Temp)"
+                        value={vitalSigns?.temp ? Number(vitalSigns.temp).toFixed(1) : '--'}
+                        unit="°C"
+                        status={getVitalStatus(vitalSigns?.temp, [36.0, 37.5])}
+                      />
+                    </div>
                   </div>
                 </div>
 

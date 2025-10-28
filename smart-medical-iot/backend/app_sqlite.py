@@ -19,14 +19,16 @@ app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'jwt-secret-key'
 app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=1)
 
 # 初始化擴展
-# 允許來自 React 開發伺服器和 Zeabur 部署的請求
+# 允許來自 React 開發伺服器和部署的請求
 CORS(app, resources={
     r"/api/*": {
         "origins": [
             "http://localhost:3000",
             "http://127.0.0.1:3000",
             "https://doctor.zeabur.app",
-            "https://doctor-backend.zeabur.app"
+            "https://doctor-backend.zeabur.app",
+            "https://doctor.changyen.app",
+            "https://doctor-backend.changyen.app"
         ],
         "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         "allow_headers": ["Content-Type", "Authorization"],
@@ -47,6 +49,9 @@ expert_system = MedicalExpertSystem()
 
 # 台北時區 (UTC+8)
 TAIPEI_TZ = timezone(timedelta(hours=8))
+
+# 待註冊的 RFID UID 列表 (記憶體暫存)
+pending_registrations = {}
 
 # 自動初始化資料庫 (在模組導入時執行)
 def init_db_on_startup():
@@ -130,6 +135,29 @@ def cleanup_empty_uid():
         log_with_time(f"清除空UID錯誤: {e}")
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/pending-registrations', methods=['GET'])
+def get_pending_registrations():
+    """取得待註冊的 RFID 列表 (供前端輪詢)"""
+    try:
+        # 清理超過 5 分鐘的待註冊記錄
+        current_time = get_taipei_time()
+        expired_uids = [
+            uid for uid, timestamp in pending_registrations.items()
+            if (current_time - timestamp).total_seconds() > 300
+        ]
+        for uid in expired_uids:
+            del pending_registrations[uid]
+            log_with_time(f"清理過期待註冊 UID: {uid}")
+
+        # 返回待註冊列表
+        result = [{'uid': uid, 'timestamp': timestamp.isoformat()}
+                  for uid, timestamp in pending_registrations.items()]
+
+        return jsonify(result), 200
+    except Exception as e:
+        log_with_time(f"取得待註冊列表錯誤: {e}")
+        return jsonify({'error': str(e)}), 500
+
 @app.route('/api/users/<uid>', methods=['GET', 'PUT'])
 def user_operations(uid):
     """取得或更新使用者資訊"""
@@ -144,11 +172,20 @@ def user_operations(uid):
             if user:
                 user_dict = dict_from_row(user)
                 conn.close()
+
+                # 如果使用者已存在,從待註冊列表中移除
+                if uid in pending_registrations:
+                    del pending_registrations[uid]
+                    log_with_time(f"UID {uid} 已註冊,從待註冊列表移除")
+
                 return jsonify(user_dict)
             else:
-                # 不再自動建立使用者 - 使用者必須先透過 POST /api/users 建立
+                # 使用者不存在,加入待註冊列表
+                pending_registrations[uid] = get_taipei_time()
+                log_with_time(f"UID {uid} 不存在,加入待註冊列表")
+
                 conn.close()
-                return jsonify({'error': 'User not found', 'uid': uid}), 404
+                return jsonify({'error': 'User not found', 'uid': uid, 'needs_registration': True}), 404
 
         elif request.method == 'PUT':
             data = request.json
