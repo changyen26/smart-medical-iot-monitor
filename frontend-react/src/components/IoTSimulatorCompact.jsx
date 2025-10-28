@@ -18,6 +18,7 @@ const IoTSimulatorCompact = ({ onNotification }) => {
   const [measurementProgress, setMeasurementProgress] = useState(0);
   const [autoMode, setAutoMode] = useState(false);
   const [scanInterval, setScanInterval] = useState(10);
+  const [customUID, setCustomUID] = useState('');
 
   const intervalRef = useRef(null);
   const timeoutRef = useRef(null);
@@ -124,6 +125,21 @@ const IoTSimulatorCompact = ({ onNotification }) => {
       return;
     }
     await simulateFullCycle(card);
+  };
+
+  const handleCustomScan = async () => {
+    if (!customUID.trim()) {
+      onNotification?.('請輸入 UID', 'error');
+      return;
+    }
+    if (deviceStatus !== 'idle') {
+      onNotification?.('裝置忙碌中', 'warning');
+      return;
+    }
+    // 使用自定義 UID 創建一個臨時卡片
+    const tempCard = { uid: customUID.trim(), name: '自定義卡片' };
+    await simulateFullCycle(tempCard);
+    setCustomUID(''); // 清空輸入框
   };
 
   return (
@@ -264,9 +280,39 @@ const IoTSimulatorCompact = ({ onNotification }) => {
         </div>
       )}
 
+      {/* 自定義 UID 輸入 */}
+      <div className="mb-6">
+        <h3 className="text-sm font-semibold text-gray-700 mb-3">自定義 UID</h3>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={customUID}
+            onChange={(e) => setCustomUID(e.target.value)}
+            onKeyPress={(e) => e.key === 'Enter' && handleCustomScan()}
+            placeholder="輸入任意 UID (例如: NEWCARD001)"
+            className="flex-1 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+            disabled={!isRunning || deviceStatus !== 'idle'}
+          />
+          <button
+            onClick={handleCustomScan}
+            disabled={!isRunning || deviceStatus !== 'idle'}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+              isRunning && deviceStatus === 'idle'
+                ? 'bg-green-600 hover:bg-green-700 text-white'
+                : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+            }`}
+          >
+            掃描
+          </button>
+        </div>
+        <p className="text-xs text-gray-500 mt-2">
+          💡 提示：輸入未註冊的 UID 可以測試註冊流程
+        </p>
+      </div>
+
       {/* RFID 卡片列表 */}
       <div>
-        <h3 className="text-sm font-semibold text-gray-700 mb-3">RFID 卡片列表</h3>
+        <h3 className="text-sm font-semibold text-gray-700 mb-3">預設 RFID 卡片</h3>
         <div className="space-y-2">
           {rfidCards.map((card) => (
             <div
