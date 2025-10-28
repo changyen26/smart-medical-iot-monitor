@@ -3,6 +3,7 @@ import { Scan, UserPlus, Heart } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import Notification from '../components/Notification';
+import IoTSimulatorCompact from '../components/IoTSimulatorCompact';
 import api from '../services/api';
 
 const RFIDScan = () => {
@@ -144,7 +145,7 @@ const RFIDScan = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50">
+    <div className="min-h-screen p-4 bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50">
       {notification && (
         <Notification
           message={notification.message}
@@ -153,7 +154,10 @@ const RFIDScan = () => {
         />
       )}
 
-      <div className="w-full max-w-2xl">
+      <div className="w-full max-w-7xl mx-auto py-8">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* 左側：RFID 掃描 */}
+          <div>
         <div className="card fade-in shadow-xl">
           {/* Header */}
           <div className="text-center mb-8">
@@ -238,18 +242,12 @@ const RFIDScan = () => {
               </div>
 
               {/* 其他入口 */}
-              <div className="text-center pt-4 border-t border-gray-200 space-y-2">
+              <div className="text-center pt-4 border-t border-gray-200">
                 <button
                   onClick={() => navigate('/login')}
                   className="block w-full text-blue-600 hover:text-blue-800 text-sm font-medium"
                 >
                   醫生/管理員登入 →
-                </button>
-                <button
-                  onClick={() => navigate('/iot-simulator')}
-                  className="block w-full text-purple-600 hover:text-purple-800 text-sm font-medium"
-                >
-                  🔬 IoT 裝置模擬器 →
                 </button>
               </div>
             </div>
@@ -311,8 +309,18 @@ const RFIDScan = () => {
           )}
         </div>
 
+          </div>
+
+          {/* 右側：IoT 模擬器 */}
+          <div className="fade-in">
+            <IoTSimulatorCompact
+              onNotification={showNotification}
+            />
+          </div>
+        </div>
+
         {/* Footer */}
-        <div className="text-center mt-6 text-white text-sm">
+        <div className="text-center mt-6 text-gray-600 text-sm">
           <p>智慧醫療IoT監測系統 v2.0</p>
           <p className="mt-1 opacity-75">Powered by React + Flask + IoT</p>
         </div>
