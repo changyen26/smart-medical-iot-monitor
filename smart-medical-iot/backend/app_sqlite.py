@@ -101,8 +101,10 @@ def log_with_time(message):
 
 def get_db_connection():
     """建立 SQLite 連線"""
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=10.0)  # 增加 timeout
     conn.row_factory = sqlite3.Row
+    # 啟用 WAL 模式以改善併發性能
+    conn.execute('PRAGMA journal_mode=WAL')
     return conn
 
 def dict_from_row(row):
@@ -380,6 +382,7 @@ def user_operations(uid):
 @app.route('/api/users', methods=['GET', 'POST'])
 def users():
     """使用者列表或建立使用者"""
+    conn = None
     try:
         if request.method == 'POST':
             data = request.json
@@ -399,7 +402,6 @@ def users():
             # 檢查 UID 是否已存在
             cursor.execute("SELECT uid FROM users WHERE uid = ?", (uid,))
             if cursor.fetchone():
-                conn.close()
                 log_with_time(f"註冊失敗 - UID 已存在: {uid}")
                 return jsonify({'error': 'UID already exists'}), 400
 
@@ -415,9 +417,14 @@ def users():
                 data.get('email')
             ))
             conn.commit()
-            conn.close()
 
             log_with_time(f"使用者註冊成功 - UID: {uid}")
+
+            # 從待註冊列表移除（如果存在）
+            if uid in pending_registrations:
+                del pending_registrations[uid]
+                log_with_time(f"已從待註冊列表移除: {uid}")
+
             return jsonify({'message': 'User registered successfully', 'uid': uid}), 201
 
         # GET - 返回所有使用者
@@ -425,12 +432,16 @@ def users():
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM users")
         users = [dict_from_row(row) for row in cursor.fetchall()]
-        conn.close()
         return jsonify(users)
 
     except Exception as e:
         log_with_time(f"使用者API錯誤: {e}")
         return jsonify({'error': str(e)}), 500
+
+    finally:
+        # 確保連線總是被關閉
+        if conn:
+            conn.close()
 
 @app.route('/api/token', methods=['POST'])
 def login():
@@ -555,6 +566,7 @@ def get_vital_signs(uid):
 @app.route('/api/vital-signs', methods=['POST'])
 def create_vital_signs():
     """記錄生理數據"""
+    conn = None
     try:
         data = request.json
         conn = get_db_connection()
@@ -579,6 +591,7 @@ def create_vital_signs():
         vital_id = cursor.lastrowid
 
         # ========== 使用專家系統進行智能分析 ==========
+        alerts = []
         try:
             # 準備當前數據
             current_data = {
@@ -638,11 +651,16 @@ def create_vital_signs():
             # 如果專家系統失敗，不影響數據儲存
             pass
 
-        conn.close()
-        return jsonify({'id': vital_id, **data, 'alerts_generated': len(alerts) if 'alerts' in locals() else 0}), 201
+        return jsonify({'id': vital_id, **data, 'alerts_generated': len(alerts)}), 201
 
     except Exception as e:
+        log_with_time(f"記錄生理數據錯誤: {e}")
         return jsonify({'error': str(e)}), 500
+
+    finally:
+        # 確保連線總是被關閉
+        if conn:
+            conn.close()
 
 @app.route('/api/statistics/<uid>', methods=['GET'])
 def get_statistics(uid):
