@@ -11,6 +11,7 @@ const IoTSimulatorCompact = ({ onNotification }) => {
     { uid: 'TEST001', name: '王大明' },
     { uid: 'TEST002', name: '李小華' },
     { uid: 'TEST003', name: '陳志強' },
+    { uid: 'UNKNOWN001', name: '未註冊卡片' },
   ]);
   const [currentCard, setCurrentCard] = useState(null);
   const [vitalSigns, setVitalSigns] = useState(null);
@@ -51,10 +52,26 @@ const IoTSimulatorCompact = ({ onNotification }) => {
 
   const simulateFullCycle = async (card) => {
     try {
+      // 1. RFID 掃描
       setDeviceStatus('scanning');
       setCurrentCard(card);
-      await new Promise(resolve => setTimeout(resolve, 1500));
+      await new Promise(resolve => setTimeout(resolve, 1000));
 
+      // 2. 檢查 UID 是否已註冊
+      try {
+        const checkResponse = await api.getUser(card.uid);
+        onNotification?.(`✓ UID 已註冊: ${checkResponse.data.name}`, 'success');
+      } catch (error) {
+        if (error.response?.status === 404) {
+          onNotification?.(`✗ UID 未註冊: ${card.uid}，請先註冊`, 'error');
+          setDeviceStatus('idle');
+          setCurrentCard(null);
+          return;
+        }
+        throw error;
+      }
+
+      // 3. 開始量測
       setDeviceStatus('measuring');
       setMeasurementProgress(0);
 
@@ -199,6 +216,17 @@ const IoTSimulatorCompact = ({ onNotification }) => {
           </div>
         )}
       </div>
+
+      {/* 掃描狀態 */}
+      {deviceStatus === 'scanning' && currentCard && (
+        <div className="mb-6 bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+          <div className="flex items-center gap-2 mb-2">
+            <div className="w-3 h-3 bg-yellow-500 rounded-full animate-pulse"></div>
+            <span className="text-sm font-medium text-yellow-800">正在檢查 UID...</span>
+          </div>
+          <div className="text-xs text-yellow-700">{currentCard.uid}</div>
+        </div>
+      )}
 
       {/* 量測進度 */}
       {deviceStatus === 'measuring' && (
