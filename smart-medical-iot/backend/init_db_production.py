@@ -31,7 +31,9 @@ def init_database():
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
             uid TEXT PRIMARY KEY,
+            student_id TEXT UNIQUE NOT NULL,
             name TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
             gender TEXT,
             birth_date TEXT,
             phone TEXT,
@@ -98,19 +100,20 @@ def init_database():
     """)
 
     # 插入測試使用者
+    default_password_hash = generate_password_hash('password123')
     test_users = [
-        ('TEST001', '測試使用者001', 'male', '1990-01-01', '0912345678', 'test001@example.com'),
-        ('TEST002', '測試使用者002', 'female', '1992-05-15', '0923456789', 'test002@example.com'),
-        ('TEST003', '測試使用者003', 'male', '1988-08-20', '0934567890', 'test003@example.com'),
+        ('TEST001', 'TEST001', '測試使用者001', 'male', '1990-01-01', '0912345678', 'test001@example.com'),
+        ('TEST002', 'TEST002', '測試使用者002', 'female', '1992-05-15', '0923456789', 'test002@example.com'),
+        ('TEST003', 'TEST003', '測試使用者003', 'male', '1988-08-20', '0934567890', 'test003@example.com'),
     ]
 
     for user in test_users:
         try:
             cursor.execute("""
-                INSERT INTO users (uid, name, gender, birth_date, phone, email)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, user)
-            print(f"✓ 創建測試使用者: {user[1]} ({user[0]})")
+                INSERT INTO users (uid, student_id, name, password_hash, gender, birth_date, phone, email)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (user[0], user[1], user[2], default_password_hash, user[3], user[4], user[5], user[6]))
+            print(f"[OK] 創建測試使用者: {user[2]} (學號: {user[1]}, 密碼: password123)")
         except sqlite3.IntegrityError:
             print(f"  使用者已存在: {user[0]}")
 
@@ -121,14 +124,14 @@ def init_database():
             INSERT INTO doctors (username, password_hash, name, department, phone)
             VALUES (?, ?, ?, ?, ?)
         """, ('doctor1', password_hash, '王醫師', '心臟科', '0987654321'))
-        print(f"✓ 創建測試醫生: doctor1 (密碼: doctor123)")
+        print(f"[OK] 創建測試醫生: doctor1 (密碼: doctor123)")
     except sqlite3.IntegrityError:
         print(f"  醫生帳號已存在: doctor1")
 
     conn.commit()
     conn.close()
 
-    print(f"✓ 資料庫初始化完成: {DB_PATH}")
+    print(f"[OK] 資料庫初始化完成: {DB_PATH}")
     return True
 
 if __name__ == '__main__':

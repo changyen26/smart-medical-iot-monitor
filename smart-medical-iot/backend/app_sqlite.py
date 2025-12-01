@@ -387,14 +387,16 @@ def users():
         if request.method == 'POST':
             data = request.json
             uid = data.get('uid', '').strip()
+            student_id = data.get('student_id', uid).strip()  # 預設使用 UID 作為學號
             name = data.get('name', '').strip()
+            password = data.get('password', 'password123')  # 預設密碼
 
-            log_with_time(f"使用者註冊請求 - UID: {uid}, 姓名: {name}")
+            log_with_time(f"使用者註冊請求 - UID: {uid}, 學號: {student_id}, 姓名: {name}")
 
             # 驗證必填欄位
-            if not uid or not name:
-                log_with_time(f"註冊失敗 - UID 或姓名為空")
-                return jsonify({'error': 'UID and name are required'}), 400
+            if not uid or not name or not student_id:
+                log_with_time(f"註冊失敗 - UID、學號或姓名為空")
+                return jsonify({'error': 'UID, student_id and name are required'}), 400
 
             conn = get_db_connection()
             cursor = conn.cursor()
@@ -405,12 +407,23 @@ def users():
                 log_with_time(f"註冊失敗 - UID 已存在: {uid}")
                 return jsonify({'error': 'UID already exists'}), 400
 
+            # 檢查學號是否已存在
+            cursor.execute("SELECT student_id FROM users WHERE student_id = ?", (student_id,))
+            if cursor.fetchone():
+                log_with_time(f"註冊失敗 - 學號已存在: {student_id}")
+                return jsonify({'error': 'Student ID already exists'}), 400
+
+            # 生成密碼 hash
+            password_hash = generate_password_hash(password)
+
             cursor.execute("""
-                INSERT INTO users (uid, name, gender, birth_date, phone, email)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO users (uid, student_id, name, password_hash, gender, birth_date, phone, email)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 uid,
+                student_id,
                 name,
+                password_hash,
                 data.get('gender', 'male'),
                 data.get('birth_date'),
                 data.get('phone'),
@@ -418,7 +431,7 @@ def users():
             ))
             conn.commit()
 
-            log_with_time(f"使用者註冊成功 - UID: {uid}")
+            log_with_time(f"使用者註冊成功 - UID: {uid}, 學號: {student_id}")
 
             # 從待註冊列表移除（如果存在）
             if uid in pending_registrations:
@@ -487,6 +500,46 @@ def login():
 
     except Exception as e:
         log_with_time(f"登入錯誤: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/user-login', methods=['POST'])
+def user_login():
+    """使用者學號密碼登入"""
+    try:
+        data = request.json
+        student_id = data.get('student_id')
+        password = data.get('password')
+
+        log_with_time(f"使用者登入嘗試 - 學號: {student_id}")
+
+        if not student_id or not password:
+            return jsonify({'error': '請輸入學號和密碼'}), 400
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("SELECT * FROM users WHERE student_id = ?", (student_id,))
+        user = cursor.fetchone()
+        conn.close()
+
+        if user:
+            user_dict = dict_from_row(user)
+            log_with_time(f"找到使用者: {user_dict.get('name')}")
+
+            is_valid = check_password_hash(user_dict['password_hash'], password)
+            log_with_time(f"密碼驗證: {'✓ 通過' if is_valid else '✗ 失敗'}")
+
+            if is_valid:
+                log_with_time(f"使用者登入成功: {user_dict['uid']}")
+                return jsonify(user_dict), 200
+        else:
+            log_with_time(f"錯誤 - 找不到學號: {student_id}")
+
+        log_with_time(f"登入失敗 - 學號或密碼錯誤")
+        return jsonify({'error': '學號或密碼錯誤'}), 401
+
+    except Exception as e:
+        log_with_time(f"使用者登入錯誤: {e}")
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/register-doctor', methods=['POST'])

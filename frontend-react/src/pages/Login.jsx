@@ -3,10 +3,12 @@ import { Heart, User, UserCog, Lock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import Notification from '../components/Notification';
+import api from '../services/api';
 
 const Login = () => {
   const [loginType, setLoginType] = useState('user'); // 'user' or 'doctor'
-  const [uid, setUid] = useState('');
+  const [studentId, setStudentId] = useState('');
+  const [userPassword, setUserPassword] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -22,18 +24,29 @@ const Login = () => {
   const handleUserLogin = async (e) => {
     e.preventDefault();
 
-    if (!uid.trim()) {
-      showNotification('請輸入 UID', 'error');
+    if (!studentId.trim()) {
+      showNotification('請輸入學號', 'error');
+      return;
+    }
+
+    if (!userPassword.trim()) {
+      showNotification('請輸入密碼', 'error');
       return;
     }
 
     setLoading(true);
     try {
-      await userLogin(uid);
+      // 使用學號密碼登入
+      const response = await api.userLoginWithPassword(studentId, userPassword);
+      const user = response.data;
+
+      // 儲存使用者資訊到 AuthContext
+      await userLogin(user.uid);
+
       showNotification('登入成功!', 'success');
       setTimeout(() => navigate('/dashboard'), 500);
     } catch (error) {
-      showNotification(error.message, 'error');
+      showNotification(error.response?.data?.error || error.message, 'error');
     } finally {
       setLoading(false);
     }
@@ -116,15 +129,32 @@ const Login = () => {
               <div>
                 <label className="label">
                   <User className="w-4 h-4 inline mr-2" />
-                  使用者 UID
+                  學號
                 </label>
                 <input
                   type="text"
-                  value={uid}
-                  onChange={(e) => setUid(e.target.value)}
-                  placeholder="請輸入您的 UID (例如: TEST001)"
+                  value={studentId}
+                  onChange={(e) => setStudentId(e.target.value)}
+                  placeholder="請輸入您的學號"
                   className="input"
                   disabled={loading}
+                  autoComplete="username"
+                />
+              </div>
+
+              <div>
+                <label className="label">
+                  <Lock className="w-4 h-4 inline mr-2" />
+                  密碼
+                </label>
+                <input
+                  type="password"
+                  value={userPassword}
+                  onChange={(e) => setUserPassword(e.target.value)}
+                  placeholder="請輸入密碼"
+                  className="input"
+                  disabled={loading}
+                  autoComplete="current-password"
                 />
               </div>
 
@@ -148,18 +178,18 @@ const Login = () => {
 
               <div className="mt-4 p-3 bg-blue-50 rounded-lg">
                 <p className="text-sm text-blue-800 font-medium mb-1">測試帳號:</p>
-                <p className="text-xs text-blue-600">TEST001 - 王大明</p>
-                <p className="text-xs text-blue-600">TEST002 - 李小華</p>
-                <p className="text-xs text-blue-600">TEST003 - 陳志強</p>
+                <p className="text-xs text-blue-600">學號: TEST001 / 密碼: password123</p>
+                <p className="text-xs text-blue-600">學號: TEST002 / 密碼: password123</p>
+                <p className="text-xs text-blue-600">學號: TEST003 / 密碼: password123</p>
               </div>
 
               <div className="text-center mt-4">
                 <button
                   type="button"
-                  onClick={() => navigate('/register')}
+                  onClick={() => navigate('/')}
                   className="text-sm text-blue-600 hover:underline"
                 >
-                  還沒有帳號？立即註冊
+                  使用 RFID 卡片登入
                 </button>
               </div>
             </form>

@@ -74,6 +74,8 @@ const api = {
 
   // 使用者相關
   userLogin: (uid) => apiClient.get(`/users/${uid}`),
+  userLoginWithPassword: (studentId, password) =>
+    apiClient.post('/user-login', { student_id: studentId, password: password }),
   getUser: (uid) => apiClient.get(`/users/${uid}`),
   getAllUsers: () => apiClient.get('/users'),
   createUser: (userData) => apiClient.post('/users', userData),
