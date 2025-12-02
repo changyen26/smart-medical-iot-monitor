@@ -128,6 +128,37 @@ def init_database():
     except sqlite3.IntegrityError:
         print(f"  醫生帳號已存在: doctor1")
 
+    # 插入測試生理數據
+    import random
+    from datetime import datetime, timedelta
+
+    print("\n[OK] 開始插入測試生理數據...")
+    for user_uid in ['TEST001', 'TEST002', 'TEST003']:
+        # 為每個使用者插入最近 10 筆數據
+        for i in range(10):
+            # 生成過去 10 小時內的隨機時間戳
+            measured_time = datetime.now() - timedelta(hours=i, minutes=random.randint(0, 59))
+
+            # 生成正常範圍內的生理數據（添加一些隨機變化）
+            heart_rate = random.randint(65, 85)
+            blood_pressure_sys = random.randint(110, 130)
+            blood_pressure_dia = random.randint(70, 85)
+            body_temp = round(random.uniform(36.3, 36.9), 1)
+            spo2 = random.randint(96, 99)
+
+            try:
+                cursor.execute("""
+                    INSERT INTO vital_signs
+                    (user_uid, heart_rate, blood_pressure_systolic, blood_pressure_diastolic,
+                     body_temperature, spo2, measured_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, (user_uid, heart_rate, blood_pressure_sys, blood_pressure_dia,
+                      body_temp, spo2, measured_time.isoformat()))
+            except sqlite3.IntegrityError as e:
+                print(f"  插入數據失敗: {e}")
+
+        print(f"[OK] 為使用者 {user_uid} 插入 10 筆測試數據")
+
     conn.commit()
     conn.close()
 
