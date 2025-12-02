@@ -24,15 +24,12 @@ const getApiBaseUrl = () => {
 
 const API_BASE_URL = getApiBaseUrl();
 
-// 在開發環境輸出 API URL 供調試
-if (import.meta.env.DEV) {
-  console.log('🔗 API Base URL:', API_BASE_URL);
-}
+// API Base URL 已設定（開發環境可在瀏覽器 Network 面板查看）
 
 // 創建 axios 實例
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 10000,
+  timeout: 30000, // 增加到 30 秒，適應 Zeabur 冷啟動
   headers: {
     'Content-Type': 'application/json',
   },

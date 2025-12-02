@@ -14,10 +14,12 @@ const RFIDScan = () => {
   const navigate = useNavigate();
   const isProcessingRef = useRef(false); // 用於防止重複處理
   const processedUidsRef = useRef(new Set()); // 已處理的 UID 集合
+  const failedUidsRef = useRef(new Map()); // 失敗的 UID 及失敗次數
+  const MAX_RETRY_COUNT = 3; // 最大重試次數
 
-  const showNotification = (message, type = 'success') => {
+  const showNotification = useCallback((message, type = 'success') => {
     setNotification({ message, type });
-  };
+  }, []);
 
   const handleRFIDScan = useCallback(async (code) => {
     // 防止重複掃描
@@ -27,6 +29,14 @@ const RFIDScan = () => {
 
     // 檢查是否已處理過這個 UID
     if (processedUidsRef.current.has(code)) {
+      return;
+    }
+
+    // 檢查失敗次數，超過最大重試次數則跳過
+    const failCount = failedUidsRef.current.get(code) || 0;
+    if (failCount >= MAX_RETRY_COUNT) {
+      showNotification(`卡片 ${code} 註冊失敗次數過多，請聯繫管理員`, 'error');
+      processedUidsRef.current.add(code); // 標記為已處理，不再重試
       return;
     }
 
@@ -78,13 +88,25 @@ const RFIDScan = () => {
         setTimeout(() => navigate('/dashboard'), 500);
 
       } catch (createError) {
-        showNotification('建立帳號失敗，請聯繫管理員', 'error');
+        // 增加失敗計數
+        const currentFailCount = failedUidsRef.current.get(code) || 0;
+        const newFailCount = currentFailCount + 1;
+        failedUidsRef.current.set(code, newFailCount);
+
+        // 顯示錯誤訊息
+        if (newFailCount >= MAX_RETRY_COUNT) {
+          showNotification(`建立帳號失敗 (${newFailCount}/${MAX_RETRY_COUNT})，已停止重試`, 'error');
+        } else {
+          showNotification(`建立帳號失敗 (${newFailCount}/${MAX_RETRY_COUNT})，將自動重試`, 'warning');
+          // 允許重試：從 processedUidsRef 中移除
+          processedUidsRef.current.delete(code);
+        }
+
         setScanning(false);
-        processedUidsRef.current.delete(code);
         isProcessingRef.current = false;
       }
     }
-  }, [userLogin, navigate]);
+  }, [userLogin, navigate, showNotification]);
 
   useEffect(() => {
     // 模擬 RFID 讀取器監聽
