@@ -22,13 +22,11 @@ const RFIDScan = () => {
   const handleRFIDScan = useCallback(async (code) => {
     // 防止重複掃描
     if (isProcessingRef.current) {
-      console.log('正在處理中，忽略重複掃描');
       return;
     }
 
     // 檢查是否已處理過這個 UID
     if (processedUidsRef.current.has(code)) {
-      console.log('UID 已處理過，忽略:', code);
       return;
     }
 
@@ -55,7 +53,6 @@ const RFIDScan = () => {
 
     } catch (error) {
       // 使用者不存在，自動建立帳號
-      console.log('使用者不存在，自動建立帳號:', code);
       try {
         showNotification('新卡片，正在建立帳號...', 'info');
 
@@ -81,8 +78,7 @@ const RFIDScan = () => {
         setTimeout(() => navigate('/dashboard'), 500);
 
       } catch (createError) {
-        console.error('自動建立帳號失敗:', createError);
-        showNotification('建立帳號失敗: ' + (createError.response?.data?.error || createError.message), 'error');
+        showNotification('建立帳號失敗，請聯繫管理員', 'error');
         setScanning(false);
         processedUidsRef.current.delete(code);
         isProcessingRef.current = false;
@@ -132,14 +128,12 @@ const RFIDScan = () => {
           if (latestPending.uid &&
               !processedUidsRef.current.has(latestPending.uid) &&
               !isProcessingRef.current) {
-            console.log('ESP32 檢測到新卡片:', latestPending.uid);
             setEsp32Connected(true);
             await handleRFIDScan(latestPending.uid);
           }
         }
       } catch (error) {
         // 靜默失敗，不顯示錯誤
-        console.log('ESP32 polling:', error.message);
       }
     };
 

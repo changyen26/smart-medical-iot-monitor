@@ -149,9 +149,8 @@ const UserDashboard = () => {
       }
 
     } catch (error) {
-      console.error('載入數據失敗:', error);
       if (isInitialLoad) {
-        showNotification('載入數據失敗: ' + error.message, 'error');
+        showNotification('載入數據失敗，請稍後再試', 'error');
       }
     } finally {
       if (isInitialLoad) {
@@ -251,7 +250,7 @@ const UserDashboard = () => {
       // 重新載入頁面以更新資料
       window.location.reload();
     } catch (error) {
-      showNotification('更新失敗: ' + (error.response?.data?.error || error.message), 'error');
+      showNotification('更新失敗，請稍後再試', 'error');
     }
   };
 

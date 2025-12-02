@@ -46,7 +46,7 @@ const Login = () => {
       showNotification('登入成功!', 'success');
       setTimeout(() => navigate('/dashboard'), 500);
     } catch (error) {
-      showNotification(error.response?.data?.error || error.message, 'error');
+      showNotification(error.response?.data?.error || '登入失敗，請檢查學號和密碼', 'error');
     } finally {
       setLoading(false);
     }
@@ -66,7 +66,7 @@ const Login = () => {
       showNotification('登入成功!', 'success');
       setTimeout(() => navigate('/doctor'), 500);
     } catch (error) {
-      showNotification(error.message, 'error');
+      showNotification('登入失敗，請檢查使用者名稱和密碼', 'error');
     } finally {
       setLoading(false);
     }

@@ -15,14 +15,23 @@ if os.environ.get('FLASK_ENV') == 'production':
 else:
     DB_PATH = os.path.join(os.path.dirname(__file__), 'smart_medical.db')
 
-def init_database():
-    """初始化資料庫"""
+def init_database(force_reset=False):
+    """初始化資料庫
+
+    Args:
+        force_reset: 是否強制重置資料庫（預設為 False，保留現有資料）
+    """
     print(f"初始化資料庫: {DB_PATH}")
 
-    # 如果資料庫已存在,刪除它
+    # 只在強制重置或資料庫不存在時才創建
     if os.path.exists(DB_PATH):
-        print("資料庫已存在,刪除舊資料庫...")
-        os.remove(DB_PATH)
+        if force_reset:
+            print("強制重置：刪除舊資料庫...")
+            os.remove(DB_PATH)
+        else:
+            print("資料庫已存在，跳過初始化以保留現有資料")
+            print("如需重置資料庫，請使用: python init_db_production.py --reset")
+            return False
 
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -166,9 +175,24 @@ def init_database():
     return True
 
 if __name__ == '__main__':
+    import sys
+
+    # 檢查命令列參數
+    force_reset = '--reset' in sys.argv or '-r' in sys.argv
+
+    if force_reset:
+        print("⚠️  警告：即將重置資料庫，所有現有資料將被刪除！")
+        confirm = input("確定要繼續嗎？(yes/no): ")
+        if confirm.lower() != 'yes':
+            print("已取消操作")
+            exit(0)
+
     try:
-        init_database()
-        print("\n資料庫初始化成功!")
+        result = init_database(force_reset=force_reset)
+        if result is False:
+            print("\n資料庫已存在，未進行任何更改")
+        else:
+            print("\n資料庫初始化成功!")
     except Exception as e:
         print(f"\n資料庫初始化失敗: {e}")
         exit(1)
