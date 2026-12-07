@@ -48,8 +48,6 @@ flowchart LR
 | 輸入 | 生理數值檢查型別與合理範圍，未知的病患 UID 拒收 |
 | 設定 | 正式環境沒設 `SECRET_KEY`／`JWT_SECRET_KEY` 會拒絕啟動；維護端點預設關閉；錯誤只回通用訊息 |
 
-> 這是展示用專題，刷卡即身分（卡片 UID 當作登入憑證），實際醫療場域需要再加第二因素與稽核紀錄。
-
 ## 執行 Run locally
 
 ```bash
@@ -92,4 +90,4 @@ python -m pytest -q
 
 ---
 
-截圖使用本機示範資料。舊版文件與腳本保留在 [`docs/notes/`](docs/notes/)。
+舊版文件與腳本保留在 [`docs/notes/`](docs/notes/)。
