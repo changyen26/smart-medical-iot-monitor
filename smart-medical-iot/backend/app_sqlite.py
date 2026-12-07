@@ -3,9 +3,13 @@
 """
 from flask import Flask, request, jsonify
 from flask_cors import CORS
-from flask_jwt_extended import JWTManager, jwt_required, create_access_token, get_jwt_identity
+from flask_jwt_extended import (JWTManager, create_access_token, get_jwt,
+                                get_jwt_identity, verify_jwt_in_request)
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime, timedelta, timezone
+from functools import wraps
+import hmac
+import secrets
 import sqlite3
 import os
 
@@ -13,23 +17,38 @@ import os
 from expert_system import MedicalExpertSystem
 
 app = Flask(__name__)
-# 從環境變數讀取密鑰，如果沒有則使用預設值（生產環境應設定環境變數）
-app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'your-secret-key-change-in-production')
-app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'jwt-secret-key')
+
+IS_PRODUCTION = os.environ.get('FLASK_ENV') == 'production'
+
+
+def _secret(name):
+    """讀取密鑰：正式環境沒設定就拒絕啟動；開發環境每次啟動隨機產生。"""
+    value = os.environ.get(name)
+    if value:
+        return value
+    if IS_PRODUCTION:
+        raise RuntimeError(f'{name} must be set in production')
+    return secrets.token_hex(32)
+
+
+app.config['SECRET_KEY'] = _secret('SECRET_KEY')
+app.config['JWT_SECRET_KEY'] = _secret('JWT_SECRET_KEY')
 app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=1)
+
+# IoT 裝置上傳用的金鑰（放在 X-Device-Key 標頭）
+DEVICE_API_KEY = os.environ.get('DEVICE_API_KEY', '')
+# 展示模式：瀏覽器裡的 IoT 模擬器不用金鑰就能上傳。開發預設開、正式預設關
+DEMO_MODE = os.environ.get('DEMO_MODE', '0' if IS_PRODUCTION else '1') == '1'
+# 初始化／清理資料庫這類維護端點，預設關閉（回 404）
+ENABLE_ADMIN_ENDPOINTS = os.environ.get('ENABLE_ADMIN_ENDPOINTS') == '1'
+MIN_PASSWORD_LENGTH = 8
 
 # 初始化擴展
 # 允許來自 React 開發伺服器和部署的請求
+_default_origins = "http://localhost:3000,http://127.0.0.1:3000"
 CORS(app, resources={
     r"/api/*": {
-        "origins": [
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-            "https://doctor.zeabur.app",
-            "https://doctor-backend.zeabur.app",
-            "https://doctor.changyen.app",
-            "https://doctor-backend.changyen.app"
-        ],
+        "origins": [o.strip() for o in os.environ.get('CORS_ORIGINS', _default_origins).split(',') if o.strip()],
         "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         "allow_headers": ["Content-Type", "Authorization"],
         "supports_credentials": True
@@ -48,6 +67,7 @@ if os.environ.get('FLASK_ENV') == 'production':
     DB_PATH = os.path.join(data_dir, 'smart_medical.db')
 else:
     DB_PATH = os.path.join(os.path.dirname(__file__), 'smart_medical.db')
+DB_PATH = os.environ.get('DATABASE_PATH', DB_PATH)
 
 # 初始化專家系統
 expert_system = MedicalExpertSystem()
@@ -111,6 +131,125 @@ def dict_from_row(row):
     """將 SQLite Row 轉換為字典"""
     return dict(zip(row.keys(), row)) if row else None
 
+# ========== 權限與共用工具 ==========
+
+SENSITIVE_FIELDS = {'password_hash'}
+
+
+def public_user(user_dict):
+    """回給前端的使用者資料，一律拿掉密碼雜湊。"""
+    if not user_dict:
+        return None
+    return {k: v for k, v in user_dict.items() if k not in SENSITIVE_FIELDS}
+
+
+def issue_token(role, subject):
+    return create_access_token(identity=str(subject), additional_claims={'role': role})
+
+
+def current_principal():
+    """回傳 (角色, 身分)；沒帶或帶了無效的 token 回 (None, None)。"""
+    try:
+        verify_jwt_in_request(optional=True)
+    except Exception:
+        return None, None
+    identity = get_jwt_identity()
+    if not identity:
+        return None, None
+    return get_jwt().get('role'), identity
+
+
+def require_role(*roles):
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            role, _ = current_principal()
+            if role is None:
+                return jsonify({'error': 'Authentication required'}), 401
+            if role not in roles:
+                return jsonify({'error': 'Forbidden'}), 403
+            return fn(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def require_self_or_doctor(fn):
+    """病患只能看自己的資料，醫生可以看所有病患。路由參數名稱必須是 uid。"""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        role, identity = current_principal()
+        if role is None:
+            return jsonify({'error': 'Authentication required'}), 401
+        if role == 'doctor' or (role == 'user' and identity == kwargs.get('uid')):
+            return fn(*args, **kwargs)
+        return jsonify({'error': 'Forbidden'}), 403
+    return wrapper
+
+
+def device_authorized():
+    """IoT 上傳：帶正確的 X-Device-Key，或展示模式，或已登入的醫生。"""
+    key = request.headers.get('X-Device-Key', '')
+    if DEVICE_API_KEY and key and hmac.compare_digest(key, DEVICE_API_KEY):
+        return True
+    if DEMO_MODE:
+        return True
+    role, _ = current_principal()
+    return role == 'doctor'
+
+
+def require_device(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not device_authorized():
+            return jsonify({'error': 'Device key required'}), 401
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def admin_endpoint(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not ENABLE_ADMIN_ENDPOINTS:
+            return jsonify({'error': 'Not found'}), 404
+        role, _ = current_principal()
+        if role != 'doctor':
+            return jsonify({'error': 'Forbidden'}), 403
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def server_error(e):
+    """記錄詳細錯誤，對外只回通用訊息。"""
+    log_with_time(f"伺服器錯誤: {e!r}")
+    return jsonify({'error': 'Internal server error'}), 500
+
+
+VITAL_RANGES = {
+    'heart_rate': (20, 250),
+    'blood_pressure_systolic': (50, 260),
+    'blood_pressure_diastolic': (30, 180),
+    'body_temperature': (30.0, 45.0),
+    'spo2': (50, 100),
+}
+
+
+def validate_vitals(values):
+    """檢查生理數值型別與合理範圍；回傳錯誤訊息或 None。"""
+    for field, (low, high) in VITAL_RANGES.items():
+        v = values.get(field)
+        if v is None:
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return f'{field} must be a number'
+        if not (low <= v <= high):
+            return f'{field} out of range ({low}-{high})'
+    return None
+
+
+def user_exists(cursor, uid):
+    cursor.execute("SELECT 1 FROM users WHERE uid = ?", (uid,))
+    return cursor.fetchone() is not None
+
 # API 路由
 
 @app.route('/api/health', methods=['GET'])
@@ -142,19 +281,13 @@ def health_check():
             'status': 'healthy',
             'database': 'connected',
             'type': 'sqlite',
-            'db_path': DB_PATH,
-            'tables': tables,
             'stats': stats
         })
     except Exception as e:
-        import traceback
-        return jsonify({
-            'status': 'error',
-            'message': str(e),
-            'traceback': traceback.format_exc()
-        }), 500
+        return server_error(e)
 
 @app.route('/api/init-database', methods=['POST'])
+@admin_endpoint
 def init_database_endpoint():
     """手動初始化資料庫（緊急修復用）"""
     try:
@@ -177,8 +310,7 @@ def init_database_endpoint():
                 return jsonify({
                     'status': 'already_initialized',
                     'message': 'Database already has tables',
-                    'tables': existing_tables,
-                    'db_path': DB_PATH
+                    'tables': existing_tables
                 }), 200
 
         # 執行初始化
@@ -189,28 +321,20 @@ def init_database_endpoint():
 
             return jsonify({
                 'status': 'success',
-                'message': 'Database initialized successfully',
-                'db_path': DB_PATH
+                'message': 'Database initialized successfully'
             }), 201
 
         except Exception as init_error:
             log_with_time(f"✗ 資料庫初始化失敗: {init_error}")
-            return jsonify({
-                'status': 'error',
-                'message': str(init_error),
-                'traceback': traceback.format_exc()
-            }), 500
+            return server_error(init_error)
 
     except Exception as e:
         import traceback
         log_with_time(f"初始化端點錯誤: {e}")
-        return jsonify({
-            'status': 'error',
-            'message': str(e),
-            'traceback': traceback.format_exc()
-        }), 500
+        return server_error(e)
 
 @app.route('/api/cleanup-empty-uid', methods=['POST'])
+@admin_endpoint
 def cleanup_empty_uid():
     """清除空 UID 的使用者記錄（管理用）"""
     try:
@@ -227,9 +351,10 @@ def cleanup_empty_uid():
         return jsonify({'message': f'Deleted {deleted} empty UID records', 'deleted_count': deleted}), 200
     except Exception as e:
         log_with_time(f"清除空UID錯誤: {e}")
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 @app.route('/api/check-uid/<uid>', methods=['GET'])
+@require_device
 def check_uid(uid):
     """
     檢查 UID 是否已註冊 (專為 IoT 裝置設計)
@@ -278,9 +403,10 @@ def check_uid(uid):
 
     except Exception as e:
         log_with_time(f"檢查 UID 錯誤: {e}")
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 @app.route('/api/pending-registrations', methods=['GET'])
+@require_device
 def get_pending_registrations():
     """取得待註冊的 RFID 列表 (供前端輪詢)"""
     try:
@@ -301,9 +427,32 @@ def get_pending_registrations():
         return jsonify(result), 200
     except Exception as e:
         log_with_time(f"取得待註冊列表錯誤: {e}")
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
+
+@app.route('/api/rfid-login', methods=['POST'])
+def rfid_login():
+    """刷卡登入：卡片 UID 已註冊就發 token（展示用設計：卡片即身分）。"""
+    try:
+        uid = ((request.get_json(silent=True) or {}).get('uid') or '').strip()
+        if not uid:
+            return jsonify({'error': 'uid is required'}), 400
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM users WHERE uid = ?", (uid,))
+        user = cursor.fetchone()
+        conn.close()
+        if not user:
+            pending_registrations[uid] = get_taipei_time()
+            return jsonify({'error': 'User not found', 'uid': uid, 'needs_registration': True}), 404
+        pending_registrations.pop(uid, None)
+        return jsonify({'user': public_user(dict_from_row(user)),
+                        'access_token': issue_token('user', uid)}), 200
+    except Exception as e:
+        return server_error(e)
+
 
 @app.route('/api/users/<uid>', methods=['GET', 'PUT'])
+@require_self_or_doctor
 def user_operations(uid):
     """取得或更新使用者資訊"""
     try:
@@ -323,17 +472,13 @@ def user_operations(uid):
                     del pending_registrations[uid]
                     log_with_time(f"UID {uid} 已註冊,從待註冊列表移除")
 
-                return jsonify(user_dict)
+                return jsonify(public_user(user_dict))
             else:
-                # 使用者不存在,加入待註冊列表
-                pending_registrations[uid] = get_taipei_time()
-                log_with_time(f"UID {uid} 不存在,加入待註冊列表")
-
                 conn.close()
-                return jsonify({'error': 'User not found', 'uid': uid, 'needs_registration': True}), 404
+                return jsonify({'error': 'User not found', 'uid': uid}), 404
 
         elif request.method == 'PUT':
-            data = request.json
+            data = request.get_json(silent=True) or {}
             log_with_time(f"更新使用者資料 - UID: {uid}")
 
             # 檢查使用者是否存在
@@ -373,11 +518,11 @@ def user_operations(uid):
             conn.close()
 
             log_with_time(f"使用者資料更新成功 - UID: {uid}")
-            return jsonify(updated_user), 200
+            return jsonify(public_user(updated_user)), 200
 
     except Exception as e:
         log_with_time(f"使用者操作錯誤: {e}")
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 @app.route('/api/users', methods=['GET', 'POST'])
 def users():
@@ -385,11 +530,16 @@ def users():
     conn = None
     try:
         if request.method == 'POST':
-            data = request.json
-            uid = data.get('uid', '').strip()
-            student_id = data.get('student_id', uid).strip()  # 預設使用 UID 作為學號
-            name = data.get('name', '').strip()
-            password = data.get('password', 'password123')  # 預設密碼
+            data = request.get_json(silent=True) or {}
+            uid = (data.get('uid') or '').strip()
+            student_id = (data.get('student_id') or uid).strip()  # 預設使用 UID 作為學號
+            name = (data.get('name') or '').strip()
+            password = data.get('password')
+            if password is None:
+                # 刷卡自動建立的帳號：給隨機密碼，只能刷卡登入，之後可再設定
+                password = secrets.token_urlsafe(16)
+            elif len(password) < MIN_PASSWORD_LENGTH:
+                return jsonify({'error': f'Password must be at least {MIN_PASSWORD_LENGTH} characters'}), 400
 
             log_with_time(f"使用者註冊請求 - UID: {uid}, 學號: {student_id}, 姓名: {name}")
 
@@ -440,16 +590,19 @@ def users():
 
             return jsonify({'message': 'User registered successfully', 'uid': uid}), 201
 
-        # GET - 返回所有使用者
+        # GET - 返回所有使用者（只有醫生可以看）
+        role, _ = current_principal()
+        if role != 'doctor':
+            return jsonify({'error': 'Forbidden' if role else 'Authentication required'}), 403 if role else 401
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM users")
-        users = [dict_from_row(row) for row in cursor.fetchall()]
+        users = [public_user(dict_from_row(row)) for row in cursor.fetchall()]
         return jsonify(users)
 
     except Exception as e:
         log_with_time(f"使用者API錯誤: {e}")
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
     finally:
         # 確保連線總是被關閉
@@ -460,9 +613,9 @@ def users():
 def login():
     """醫生登入"""
     try:
-        data = request.json
+        data = request.get_json(silent=True) or {}
         username = data.get('username')
-        password = data.get('password')
+        password = data.get('password') or ''
 
         log_with_time(f"登入嘗試 - 使用者: {username}")
 
@@ -476,13 +629,12 @@ def login():
         if doctor:
             doctor_dict = dict_from_row(doctor)
             log_with_time(f"找到醫生: {doctor_dict.get('name')}")
-            log_with_time(f"密碼Hash: {doctor_dict.get('password_hash')[:30]}...")
 
             is_valid = check_password_hash(doctor_dict['password_hash'], password)
             log_with_time(f"密碼驗證: {'✓ 通過' if is_valid else '✗ 失敗'}")
 
             if is_valid:
-                access_token = create_access_token(identity=username)
+                access_token = issue_token('doctor', username)
                 log_with_time(f"登入成功 - Token 已發放")
                 return jsonify({
                     'access_token': access_token,
@@ -500,13 +652,13 @@ def login():
 
     except Exception as e:
         log_with_time(f"登入錯誤: {e}")
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 @app.route('/api/user-login', methods=['POST'])
 def user_login():
     """使用者學號密碼登入"""
     try:
-        data = request.json
+        data = request.get_json(silent=True) or {}
         student_id = data.get('student_id')
         password = data.get('password')
 
@@ -531,7 +683,8 @@ def user_login():
 
             if is_valid:
                 log_with_time(f"使用者登入成功: {user_dict['uid']}")
-                return jsonify(user_dict), 200
+                return jsonify({'user': public_user(user_dict),
+                                'access_token': issue_token('user', user_dict['uid'])}), 200
         else:
             log_with_time(f"錯誤 - 找不到學號: {student_id}")
 
@@ -540,20 +693,32 @@ def user_login():
 
     except Exception as e:
         log_with_time(f"使用者登入錯誤: {e}")
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 @app.route('/api/register-doctor', methods=['POST'])
 def register_doctor():
-    """註冊醫生"""
+    """註冊醫生：系統還沒有任何醫生時可自行註冊第一位，之後只能由已登入的醫生新增。"""
     try:
-        data = request.json
-        username = data.get('username')
-        password = data.get('password')
-        name = data.get('name')
+        data = request.get_json(silent=True) or {}
+        username = (data.get('username') or '').strip()
+        password = data.get('password') or ''
+        name = (data.get('name') or '').strip()
         department = data.get('department')
+
+        if not username or not name:
+            return jsonify({'error': 'username and name are required'}), 400
+        if len(password) < MIN_PASSWORD_LENGTH:
+            return jsonify({'error': f'Password must be at least {MIN_PASSWORD_LENGTH} characters'}), 400
 
         conn = get_db_connection()
         cursor = conn.cursor()
+
+        cursor.execute("SELECT COUNT(*) FROM doctors")
+        has_doctors = cursor.fetchone()[0] > 0
+        role, _ = current_principal()
+        if has_doctors and role != 'doctor':
+            conn.close()
+            return jsonify({'error': 'Only a signed-in doctor can add doctors'}), 403
 
         # 檢查是否已存在
         cursor.execute("SELECT * FROM doctors WHERE username = ?", (username,))
@@ -574,12 +739,14 @@ def register_doctor():
         return jsonify({'message': 'Doctor registered successfully'}), 201
 
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 @app.route('/api/vital-signs/<uid>', methods=['GET'])
+@require_self_or_doctor
 def get_vital_signs(uid):
     """取得生理數據"""
     try:
+        limit = max(1, min(request.args.get('limit', 30, type=int) or 30, 500))
         conn = get_db_connection()
         cursor = conn.cursor()
 
@@ -587,8 +754,8 @@ def get_vital_signs(uid):
             SELECT * FROM vital_signs
             WHERE user_uid = ?
             ORDER BY measured_at DESC
-            LIMIT 30
-        """, (uid,))
+            LIMIT ?
+        """, (uid, limit))
 
         vital_signs = []
         for row in cursor.fetchall():
@@ -614,16 +781,24 @@ def get_vital_signs(uid):
         return jsonify(vital_signs)
 
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 @app.route('/api/vital-signs', methods=['POST'])
+@require_device
 def create_vital_signs():
     """記錄生理數據"""
     conn = None
     try:
-        data = request.json
+        data = request.get_json(silent=True) or {}
+        if not data.get('user_uid'):
+            return jsonify({'error': 'user_uid is required'}), 400
+        error = validate_vitals(data)
+        if error:
+            return jsonify({'error': error}), 400
         conn = get_db_connection()
         cursor = conn.cursor()
+        if not user_exists(cursor, data['user_uid']):
+            return jsonify({'error': 'Unknown user_uid'}), 404
 
         cursor.execute("""
             INSERT INTO vital_signs
@@ -704,11 +879,11 @@ def create_vital_signs():
             # 如果專家系統失敗，不影響數據儲存
             pass
 
-        return jsonify({'id': vital_id, **data, 'alerts_generated': len(alerts)}), 201
+        return jsonify({'id': vital_id, 'user_uid': data['user_uid'], 'alerts_generated': len(alerts)}), 201
 
     except Exception as e:
         log_with_time(f"記錄生理數據錯誤: {e}")
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
     finally:
         # 確保連線總是被關閉
@@ -716,6 +891,7 @@ def create_vital_signs():
             conn.close()
 
 @app.route('/api/statistics/<uid>', methods=['GET'])
+@require_self_or_doctor
 def get_statistics(uid):
     """取得統計資料"""
     try:
@@ -759,9 +935,10 @@ def get_statistics(uid):
         return jsonify(result)
 
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 @app.route('/api/alerts/<uid>', methods=['GET'])
+@require_self_or_doctor
 def get_alerts(uid):
     """取得健康警報"""
     try:
@@ -780,15 +957,15 @@ def get_alerts(uid):
         return jsonify(alerts)
 
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 @app.route('/api/alerts/<int:alert_id>/resolve', methods=['PUT'])
-@jwt_required()
+@require_role('doctor')
 def resolve_alert(alert_id):
-    """處理警報"""
+    """處理警報（醫生）"""
     try:
         doctor_username = get_jwt_identity()
-        data = request.json
+        data = request.get_json(silent=True) or {}
 
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -815,7 +992,7 @@ def resolve_alert(alert_id):
             return jsonify({'error': 'Alert not found'}), 404
 
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 @app.route('/api/expert-analysis', methods=['POST'])
 def expert_analysis():
@@ -849,12 +1026,18 @@ def expert_analysis():
     }
     """
     try:
-        data = request.json
+        data = request.get_json(silent=True) or {}
         user_uid = data.get('user_uid')
         current_data = data.get('current_data')
 
         if not current_data:
             return jsonify({'error': 'Missing current_data'}), 400
+
+        role, identity = current_principal()
+        if role is None:
+            return jsonify({'error': 'Authentication required'}), 401
+        if role != 'doctor' and identity != user_uid:
+            return jsonify({'error': 'Forbidden'}), 403
 
         # 獲取歷史數據
         conn = get_db_connection()
@@ -892,14 +1075,24 @@ def expert_analysis():
         })
 
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 
 @app.route('/api/iot/data', methods=['POST'])
+@require_device
 def receive_iot_data():
     """接收真實IoT裝置數據（含專家系統分析）"""
     try:
-        data = request.json
+        data = request.get_json(silent=True) or {}
+        target_uid = data.get('device_uid') or data.get('user_uid')
+        if not target_uid:
+            return jsonify({'error': 'device_uid or user_uid is required'}), 400
+        normalized = dict(data)
+        if 'temperature' in data and 'body_temperature' not in data:
+            normalized['body_temperature'] = data['temperature']
+        error = validate_vitals(normalized)
+        if error:
+            return jsonify({'error': error}), 400
 
         log_with_time(f"IoT數據接收 - UID: {data.get('device_uid')}")
         log_with_time(f"  心率: {data.get('heart_rate')} bpm")
@@ -909,6 +1102,9 @@ def receive_iot_data():
 
         conn = get_db_connection()
         cursor = conn.cursor()
+        if not user_exists(cursor, target_uid):
+            conn.close()
+            return jsonify({'error': 'Unknown device_uid'}), 404
 
         # 插入生理數據
         cursor.execute("""
@@ -1006,7 +1202,7 @@ def receive_iot_data():
 
     except Exception as e:
         log_with_time(f"IoT數據錯誤: {e}")
-        return jsonify({'error': str(e)}), 500
+        return server_error(e)
 
 if __name__ == '__main__':
     import sys
@@ -1065,10 +1261,10 @@ if __name__ == '__main__':
         print("\n請執行 setup_sqlite.py 設定資料庫")
 
     print(f"\n伺服器啟動於: http://0.0.0.0:{port}", flush=True)
-    print("前端請開啟: frontend/index.html", flush=True)
+    print("前端請在 frontend-react 執行 npm run dev", flush=True)
     print("\n按 Ctrl+C 停止伺服器", flush=True)
     print("="*50, flush=True)
 
     # 生產環境關閉 debug 模式
     is_production = os.environ.get('FLASK_ENV') == 'production'
-    app.run(debug=not is_production, port=port, host='0.0.0.0')
+    app.run(debug=False, port=port, host='0.0.0.0')

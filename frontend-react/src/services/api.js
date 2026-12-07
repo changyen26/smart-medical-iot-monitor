@@ -53,7 +53,8 @@ apiClient.interceptors.request.use(
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    // 只有「帶了 token 卻被拒」才算登入過期；公開頁面的 401 交給呼叫端處理
+    if (error.response?.status === 401 && error.config?.headers?.Authorization) {
       // Token 過期或無效，清除本地存儲並重定向到登入頁
       localStorage.removeItem('token');
       localStorage.removeItem('currentUser');
@@ -70,7 +71,7 @@ const api = {
   healthCheck: () => apiClient.get('/health'),
 
   // 使用者相關
-  userLogin: (uid) => apiClient.get(`/users/${uid}`),
+  rfidLogin: (uid) => apiClient.post('/rfid-login', { uid }),
   userLoginWithPassword: (studentId, password) =>
     apiClient.post('/user-login', { student_id: studentId, password: password }),
   getUser: (uid) => apiClient.get(`/users/${uid}`),
@@ -107,6 +108,9 @@ const api = {
 
   // IoT 數據
   sendIoTData: (data) => apiClient.post('/iot/data', data),
+
+  // IoT 裝置查詢卡片是否已註冊
+  checkUid: (uid) => apiClient.get(`/check-uid/${uid}`),
 
   // ESP32 待註冊列表
   getPendingRegistrations: () => apiClient.get('/pending-registrations'),
