@@ -60,8 +60,8 @@ const IoTSimulatorCompact = ({ onNotification }) => {
 
       // 2. 檢查 UID 是否已註冊
       try {
-        const checkResponse = await api.getUser(card.uid);
-        onNotification?.(`✓ UID 已註冊: ${checkResponse.data.name}`, 'success');
+        const checkResponse = await api.checkUid(card.uid);
+        onNotification?.(`✓ UID 已註冊: ${checkResponse.data.user.name}`, 'success');
       } catch (error) {
         if (error.response?.status === 404) {
           onNotification?.(`✗ UID 未註冊: ${card.uid}，請先註冊`, 'error');

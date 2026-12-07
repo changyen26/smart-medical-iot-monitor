@@ -14,13 +14,17 @@ if os.environ.get('FLASK_ENV') == 'production':
     DB_PATH = os.path.join(data_dir, 'smart_medical.db')
 else:
     DB_PATH = os.path.join(os.path.dirname(__file__), 'smart_medical.db')
+DB_PATH = os.environ.get('DATABASE_PATH', DB_PATH)
 
-def init_database(force_reset=False):
+def init_database(force_reset=False, db_path=None):
     """初始化資料庫
 
     Args:
         force_reset: 是否強制重置資料庫（預設為 False，保留現有資料）
     """
+    global DB_PATH
+    if db_path:
+        DB_PATH = db_path
     print(f"初始化資料庫: {DB_PATH}")
 
     # 只在強制重置或資料庫不存在時才創建
@@ -107,6 +111,14 @@ def init_database(force_reset=False):
             FOREIGN KEY (user_uid) REFERENCES users(uid)
         )
     """)
+
+    # 示範資料：開發環境預設建立；正式環境要設 SEED_DEMO_DATA=1 才建立
+    is_production = os.environ.get('FLASK_ENV') == 'production'
+    if os.environ.get('SEED_DEMO_DATA', '0' if is_production else '1') != '1':
+        conn.commit()
+        conn.close()
+        print(f"[OK] 資料表建立完成（未建立示範帳號）: {DB_PATH}")
+        return True
 
     # 插入測試使用者
     default_password_hash = generate_password_hash('password123')

@@ -1,315 +1,95 @@
-# 智慧醫療IoT監測系統 - SQLite 版本
+# 智慧醫療 IoT 監測系統 · Smart Medical IoT Monitor
 
-## 📋 系統簡介
+刷卡辨識身分、量測生理參數、上傳雲端，由**規則式專家系統**即時判斷風險並產生警報；病患看自己的趨勢，醫生在管理端看所有病患並處理警報。
 
-這是一個基於 **Flask + SQLite + HTML/JavaScript** 的智慧醫療IoT監測系統，提供：
-- 👤 **使用者端**：即時查看個人生理數據、健康警報和趨勢分析
-- 👨‍⚕️ **醫生端**：管理病患、查看健康警報、產生分析報告
-- 💾 **SQLite 資料庫**：輕量級、無需安裝額外服務、適合開發測試
+RFID check-in → vital-sign measurement → cloud API → a **rule-based expert system** raises alerts in real time. Patients see their own trends; doctors triage alerts for every patient.
 
-## 🚀 快速開始
+![使用者儀表板](docs/images/user-dashboard.png)
 
-### 步驟 1：一鍵啟動（推薦）
+## 架構 Architecture
 
-雙擊執行：
-```
-啟動SQLite版本.bat
-```
-
-### 步驟 2：開啟前端
-
-用瀏覽器打開：
-```
-frontend/index.html
+```mermaid
+flowchart LR
+  A[RFID 讀卡機<br/>生理量測裝置] -- X-Device-Key --> B[Flask REST API]
+  S[瀏覽器 IoT 模擬器] -- 展示模式 --> B
+  B --> E[專家系統<br/>19 條規則]
+  E --> D[(SQLite)]
+  B --> D
+  B -- JWT --> P[病患儀表板<br/>React]
+  B -- JWT --> M[醫生管理端<br/>React]
 ```
 
-或執行：
-```
-open_frontend.bat
-```
+| | 技術 |
+|---|---|
+| 後端 | Python 3.11、Flask 3、flask-jwt-extended、SQLite（WAL） |
+| 前端 | React 18、Vite、Tailwind CSS、Chart.js |
+| 測試 | pytest（15 個 API 權限與輸入檢查測試） |
 
-就這麼簡單！🎉
+## 功能 Features
 
----
+- **刷卡登入與自動註冊**：新卡片第一次刷會自動建立帳號，之後刷卡即登入；也可用學號密碼登入。
+- **生理參數**：心率、收縮壓／舒張壓、體溫、血氧，24 小時／7 天／30 天趨勢圖。
+- **專家系統**（[說明](docs/expert-system.md)）：19 條規則，分單項（心率、血壓、體溫、血氧）、組合（心血管高風險、感染徵兆、休克風險）與趨勢（血壓持續上升、心率變異過大）三類；每則警報附嚴重度、建議、解釋與信心度。
+- **醫生管理端**：病患列表、各病患趨勢、待處理警報、填寫處理紀錄。
+- **IoT 裝置模擬器**：在瀏覽器模擬「刷卡 → 量測 → 上傳」整個流程，沒有硬體也能展示。
 
-## 📖 詳細安裝步驟
+![醫生管理端](docs/images/doctor-dashboard.png)
+![IoT 裝置模擬器](docs/images/iot-simulator.png)
 
-### 1. 安裝 Python 依賴套件
+## 安全設計 Security
+
+| 項目 | 做法 |
+|---|---|
+| 身分 | 病患與醫生登入後都拿 JWT，token 內帶角色 |
+| 資料隔離 | 病患只能讀寫自己的資料（其他人回 403）；病患列表、處理警報限醫生 |
+| 裝置上傳 | `X-Device-Key` 金鑰（常數時間比對）；正式環境關閉免金鑰的展示模式 |
+| 密碼 | Werkzeug 雜湊，最少 8 碼；任何 API 都不回傳密碼雜湊 |
+| 帳號 | 第一位醫生可自行註冊，之後只能由已登入的醫生新增 |
+| 輸入 | 生理數值檢查型別與合理範圍，未知的病患 UID 拒收 |
+| 設定 | 正式環境沒設 `SECRET_KEY`／`JWT_SECRET_KEY` 會拒絕啟動；維護端點預設關閉；錯誤只回通用訊息 |
+
+> 這是展示用專題，刷卡即身分（卡片 UID 當作登入憑證），實際醫療場域需要再加第二因素與稽核紀錄。
+
+## 執行 Run locally
 
 ```bash
-pip install flask flask-cors flask-jwt-extended werkzeug
+# 後端 http://localhost:5000
+cd smart-medical-iot/backend
+pip install -r requirements.txt
+python app_sqlite.py          # 第一次啟動會建立資料庫與示範帳號
+
+# 前端 http://localhost:3000
+cd frontend-react
+npm install
+npm run dev
 ```
 
-### 2. 建立 SQLite 資料庫
+示範帳號（只在開發環境建立）：病患 `TEST001`／`password123`，醫生 `doctor1`／`doctor123`。
+
+環境變數見 [`smart-medical-iot/backend/.env.example`](smart-medical-iot/backend/.env.example)。
+
+## 測試 Tests
 
 ```bash
-python quick_setup_sqlite.py
+cd smart-medical-iot/backend
+pip install -r requirements-dev.txt
+python -m pytest -q
 ```
 
-這會自動：
-- 建立資料庫檔案 `smart-medical-iot/backend/smart_medical.db`
-- 建立所需的資料表
-- 插入測試使用者和醫生帳號
-- 產生 30 天的測試生理數據
+## API
 
-### 3. 啟動後端伺服器
-
-```bash
-python smart-medical-iot/backend/app_sqlite.py
-```
-
-伺服器會在 `http://localhost:5000` 啟動
-
-### 4. 開啟前端頁面
-
-用瀏覽器開啟 `frontend/index.html`
+| 方法 | 路徑 | 權限 |
+|---|---|---|
+| POST | `/api/user-login`、`/api/rfid-login`、`/api/token` | 公開（登入） |
+| POST | `/api/users` | 公開（註冊） |
+| GET | `/api/users` | 醫生 |
+| GET/PUT | `/api/users/<uid>` | 本人或醫生 |
+| GET | `/api/vital-signs/<uid>`、`/api/statistics/<uid>`、`/api/alerts/<uid>` | 本人或醫生 |
+| POST | `/api/vital-signs`、`/api/iot/data` | 裝置金鑰 |
+| GET | `/api/check-uid/<uid>`、`/api/pending-registrations` | 裝置金鑰 |
+| PUT | `/api/alerts/<id>/resolve` | 醫生 |
+| POST | `/api/expert-analysis` | 本人或醫生 |
 
 ---
 
-## 👤 測試帳號
-
-### 使用者帳號（直接輸入 UID 即可登入）
-- `TEST001` - 王大明
-- `TEST002` - 李小華
-- `TEST003` - 陳志強
-
-### 醫生帳號（需要帳號密碼）
-- 帳號：`doctor1` / 密碼：`password123`
-- 帳號：`doctor2` / 密碼：`password123`
-
----
-
-## 🧪 系統測試
-
-### 執行完整測試
-```bash
-python test_system.py
-```
-
-此腳本會自動檢查：
-- ✅ 必要檔案是否存在
-- ✅ Python 模組是否已安裝
-- ✅ 資料庫是否正確建立
-- ✅ 測試資料是否完整
-- ✅ 前端 API 配置是否正確
-
-### API 測試
-
-#### 健康檢查
-```bash
-curl http://localhost:5000/api/health
-```
-
-#### 取得使用者資訊
-```bash
-curl http://localhost:5000/api/users/TEST001
-```
-
-#### 取得生理數據
-```bash
-curl http://localhost:5000/api/vital-signs/TEST001
-```
-
-#### 醫生登入
-```bash
-curl -X POST http://localhost:5000/api/token \
-  -H "Content-Type: application/json" \
-  -d "{\"username\":\"doctor1\",\"password\":\"password123\"}"
-```
-
-更多 API 測試請參考：`SQLite測試說明.md`
-
----
-
-## 📁 檔案結構
-
-```
-智慧衣療/
-├── smart-medical-iot/
-│   └── backend/
-│       ├── app_sqlite.py              # SQLite 後端程式
-│       └── smart_medical.db           # SQLite 資料庫（執行後自動生成）
-├── frontend/
-│   ├── index.html                     # 前端主頁面
-│   ├── api.js                         # API 呼叫模組
-│   ├── app.js                         # 應用邏輯
-│   ├── charts.js                      # 圖表功能
-│   ├── animations.js                  # 動畫效果
-│   └── styles.css                     # 樣式表
-├── quick_setup_sqlite.py              # 資料庫快速設定腳本
-├── test_system.py                     # 系統測試腳本
-├── 啟動SQLite版本.bat                  # 一鍵啟動批次檔
-├── open_frontend.bat                  # 開啟前端批次檔
-├── README.md                          # 本文檔
-├── README_SQLITE.md                   # SQLite 詳細說明
-└── SQLite測試說明.md                   # 測試指南
-```
-
----
-
-## 🎯 功能特色
-
-### 使用者端功能
-- ✅ 即時生理數據監測（心率、血壓、體溫、血氧等）
-- ✅ 健康警報通知
-- ✅ 歷史數據趨勢圖表
-- ✅ 統計資料分析
-- ✅ 個人資訊管理
-
-### 醫生端功能
-- ✅ 病患列表管理
-- ✅ 查看病患詳細資訊
-- ✅ 健康警報管理與處理
-- ✅ 生理數據分析報告
-- ✅ 多病患監控
-
-### 技術特色
-- ✅ 使用 SQLite 資料庫，無需額外安裝
-- ✅ RESTful API 設計
-- ✅ JWT 身份驗證
-- ✅ CORS 跨域支援
-- ✅ 響應式前端設計
-- ✅ 圖表視覺化
-- ✅ 動畫效果增強使用體驗
-
----
-
-## 🔧 技術棧
-
-### 後端
-- **Flask** - Python Web 框架
-- **Flask-CORS** - 跨域資源共享
-- **Flask-JWT-Extended** - JWT 身份驗證
-- **SQLite** - 輕量級資料庫
-- **Werkzeug** - 密碼加密
-
-### 前端
-- **HTML5/CSS3** - 頁面結構與樣式
-- **JavaScript (ES6+)** - 應用邏輯
-- **Chart.js** - 數據視覺化
-- **Fetch API** - 後端通訊
-
----
-
-## 📊 資料庫結構
-
-### users（使用者表）
-- uid, name, gender, birth_date, phone, email
-- emergency_contact, medical_history, allergies
-
-### doctors（醫生表）
-- username, password_hash, name, department, phone
-
-### vital_signs（生理數據表）
-- heart_rate, blood_pressure, body_temperature
-- spo2, respiratory_rate, blood_glucose
-
-### health_alerts（健康警報表）
-- alert_type, severity, message, resolved
-
----
-
-## ❓ 常見問題
-
-### Q: 如何修改伺服器端口？
-
-修改 `smart-medical-iot/backend/app_sqlite.py` 最後一行：
-```python
-app.run(debug=True, port=5001, host='0.0.0.0')
-```
-
-同時修改 `frontend/api.js` 的第 1 行：
-```javascript
-const API_BASE_URL = 'http://localhost:5001/api';
-```
-
-### Q: 如何重置資料庫？
-
-重新執行：
-```bash
-python quick_setup_sqlite.py
-```
-
-### Q: 前端無法連線到後端？
-
-1. 確認後端伺服器正在執行
-2. 檢查瀏覽器控制台（F12）的錯誤訊息
-3. 確認 API 端口配置正確（5000）
-
-### Q: 出現 CORS 錯誤？
-
-確保已安裝 flask-cors：
-```bash
-pip install flask-cors
-```
-
----
-
-## 📈 效能說明
-
-- **資料庫大小**：約 100-200 KB（含測試資料）
-- **API 回應時間**：< 100ms
-- **建議使用人數**：1-10 個同時連線
-- **記憶體使用**：< 50 MB
-
-**注意**：SQLite 適合開發和小規模測試。正式部署建議使用 MySQL 或 PostgreSQL。
-
----
-
-## 📝 測試檢查清單
-
-### 後端測試
-- [ ] 伺服器成功啟動
-- [ ] 資料庫連線正常
-- [ ] API 健康檢查通過
-- [ ] 使用者 API 正常運作
-- [ ] 醫生登入功能正常
-- [ ] 生理數據查詢正常
-- [ ] 警報系統正常
-
-### 前端測試
-- [ ] 使用者登入成功
-- [ ] 儀表板正常顯示
-- [ ] 圖表正常繪製
-- [ ] 醫生登入成功
-- [ ] 病患列表顯示
-- [ ] 警報管理功能正常
-
-### 整合測試
-- [ ] 前後端通訊正常
-- [ ] 資料即時更新
-- [ ] 登入登出流程順暢
-- [ ] 所有功能可正常使用
-
----
-
-## 📚 延伸閱讀
-
-- `README_SQLITE.md` - SQLite 詳細使用說明
-- `SQLite測試說明.md` - 完整測試指南
-
----
-
-## 📄 授權
-
-本專案僅供學習和開發測試使用。
-
----
-
-## 🎉 開始使用
-
-準備好了嗎？執行以下命令開始：
-
-```bash
-# 1. 執行啟動腳本
-啟動SQLite版本.bat
-
-# 2. 開啟瀏覽器並訪問
-frontend/index.html
-
-# 3. 使用測試帳號登入
-# 使用者：TEST001
-# 醫生：doctor1 / password123
-```
-
-祝您使用愉快！ 🚀
+截圖使用本機示範資料。舊版文件與腳本保留在 [`docs/notes/`](docs/notes/)。

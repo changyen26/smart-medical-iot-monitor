@@ -14,7 +14,7 @@ const Login = () => {
   const [loading, setLoading] = useState(false);
   const [notification, setNotification] = useState(null);
 
-  const { userLogin, doctorLogin } = useAuth();
+  const { setUserSession, doctorLogin } = useAuth();
   const navigate = useNavigate();
 
   const showNotification = (message, type = 'success') => {
@@ -38,10 +38,10 @@ const Login = () => {
     try {
       // 使用學號密碼登入
       const response = await api.userLoginWithPassword(studentId, userPassword);
-      const user = response.data;
+      const { user, access_token } = response.data;
 
-      // 儲存使用者資訊到 AuthContext
-      await userLogin(user.uid);
+      // 儲存使用者資訊與 token 到 AuthContext
+      setUserSession(user, access_token);
 
       showNotification('登入成功!', 'success');
       setTimeout(() => navigate('/dashboard'), 500);

@@ -26,18 +26,24 @@ export const AuthProvider = ({ children }) => {
     setLoading(false);
   }, []);
 
+  // 登入成功後保存使用者與 token（刷卡、學號密碼登入共用）
+  const setUserSession = (user, accessToken) => {
+    api.setToken(accessToken);
+    setCurrentUser(user);
+    setUserType('user');
+    localStorage.setItem('currentUser', JSON.stringify(user));
+    return user;
+  };
+
+  // 刷卡登入
   const userLogin = async (uid) => {
     try {
-      const response = await api.userLogin(uid);
-      const user = response.data;
-
-      setCurrentUser(user);
-      setUserType('user');
-      localStorage.setItem('currentUser', JSON.stringify(user));
-
-      return user;
+      const response = await api.rfidLogin(uid);
+      return setUserSession(response.data.user, response.data.access_token);
     } catch (error) {
-      throw new Error(error.response?.data?.error || '登入失敗');
+      const err = new Error(error.response?.data?.error || '登入失敗');
+      err.status = error.response?.status;
+      throw err;
     }
   };
 
@@ -72,6 +78,7 @@ export const AuthProvider = ({ children }) => {
     userType,
     loading,
     userLogin,
+    setUserSession,
     doctorLogin,
     logout,
     isAuthenticated: !!(currentUser || currentDoctor),

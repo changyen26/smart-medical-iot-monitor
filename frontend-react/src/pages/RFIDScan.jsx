@@ -51,12 +51,9 @@ const RFIDScan = () => {
     setScanning(true);
 
     try {
-      // 嘗試使用 RFID 代碼登入
-      const response = await api.userLogin(code);
-
-      // 如果使用者存在,直接登入
-      showNotification('RFID 識別成功,正在登入...', 'success');
+      // 嘗試使用 RFID 代碼登入（卡片已註冊才會成功）
       await userLogin(code);
+      showNotification('RFID 識別成功,正在登入...', 'success');
       processedUidsRef.current.delete(code);
       isProcessingRef.current = false;
       setTimeout(() => navigate('/dashboard'), 500);
